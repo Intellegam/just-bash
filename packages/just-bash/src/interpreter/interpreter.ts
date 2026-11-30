@@ -478,6 +478,12 @@ export class Interpreter {
 
         if (operator === "&&" && exitCode !== 0) continue;
         if (operator === "||" && exitCode === 0) continue;
+        const pendingYield =
+          i > 0 ? this.ctx.executionScope.yieldIfDue() : undefined;
+        if (pendingYield) {
+          await pendingYield;
+          if (this.ctx.state.signal?.aborted) throw new ExecutionAbortedError();
+        }
 
         const result = await this.executePipeline(pipeline);
         // Decode each pipeline's stdout to text via its explicit `stdoutKind`

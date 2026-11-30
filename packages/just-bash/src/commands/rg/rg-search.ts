@@ -41,6 +41,12 @@ function createMatcherCheckpoint(ctx: RuntimeCommandContext): () => void {
   return createCommandCheckpoint(ctx.executionScope, "grep");
 }
 
+function createMatcherSuspend(
+  ctx: RuntimeCommandContext,
+): (force?: boolean) => Promise<void> | undefined {
+  return createSuspendableCheckpoint(ctx.executionScope, "grep", ctx.signal);
+}
+
 function isGzip(data: Uint8Array): boolean {
   return data.length >= 2 && data[0] === 0x1f && data[1] === 0x8b;
 }
@@ -1137,7 +1143,7 @@ async function searchFiles(
 ): Promise<ExecResult> {
   const matcherCheckpoint = createMatcherCheckpoint(ctx);
   const jsonCheckpoint = createCommandCheckpoint(ctx.executionScope, "rg");
-  const suspend = createSuspendableCheckpoint(ctx.executionScope, "rg");
+  const suspend = createMatcherSuspend(ctx);
   let stdout = "";
   let anyMatch = false;
   const errors = new BoundedStringBuilder(
@@ -1186,14 +1192,9 @@ async function searchFiles(
             ? file
             : "";
         try {
-          // Park before a scan, never inside one: every file shares one
-          // regex, and a park mid-scan would let another scan move its
-          // lastIndex. The batch's files resume together, so each checks
-          // again before scanning.
-          for (let p = suspend(true); p; ) {
-            await p;
-            p = suspend(true);
-          }
+          // Inline in the scan's own continuation: an async helper would let
+          // every file of the batch re-check before any of them scans.
+          for (let p = suspend(true); p; p = suspend(true)) await p;
           const result = searchContent(content, regex, {
             invertMatch: options.invertMatch,
             showLineNumbers: effectiveLineNumbers,

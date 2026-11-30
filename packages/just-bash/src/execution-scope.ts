@@ -395,19 +395,13 @@ export class ExecutionScope {
    * the hot path allocates nothing; concurrent callers share one park.
    *
    * Work inside one synchronous call (one large regex scan, a whole-file
-   * split, jq, sort, compression) still blocks for its full duration. The
-   * deadline is wall-clock time, so time other host work takes while a
-   * command is parked counts against it.
+   * split, sed's N and branch loops within one cycle, jq, sort, compression)
+   * still blocks for its full duration. The deadline is wall-clock time, so
+   * time other host work takes while a command is parked counts against it.
    */
   yieldIfDue(): Promise<void> | undefined {
     if (this.pendingYield) return this.pendingYield;
-    if (
-      _performanceNow() - this.lastYieldAt < YIELD_INTERVAL_MS ||
-      // Near the deadline, run on to it: a park that spans the deadline lets
-      // a command's dispatch timer revoke it before the command reports the
-      // deadline and flushes its pending output from its own site.
-      this.remainingTimeMs() < YIELD_INTERVAL_MS
-    ) {
+    if (_performanceNow() - this.lastYieldAt < YIELD_INTERVAL_MS) {
       return undefined;
     }
     this.pendingYield = new Promise<void>((resolve) => {
@@ -418,6 +412,11 @@ export class ExecutionScope {
       });
     });
     return this.pendingYield;
+  }
+
+  /** True while a yieldIfDue park has not yet resumed. */
+  get parked(): boolean {
+    return this.pendingYield !== undefined;
   }
 
   remainingTimeMs(): number {
@@ -591,32 +590,40 @@ export function createCommandCheckpoint(
 
 /**
  * The awaitable counterpart of createCommandCheckpoint, for loops that are
- * already async. With the same sampling it checks the deadline and abort
- * signal, then returns a promise when a park on the host event loop is due
- * (see ExecutionScope.yieldIfDue). The checks run again on resuming, so a
- * cancellation that lands during the park throws from this command's site,
- * as it would have without parking.
+ * already async. With the same sampling it checks the deadline and the abort
+ * signals, then returns a promise when a park on the host event loop is due
+ * (see ExecutionScope.yieldIfDue); callers must await it before continuing.
+ * The checks run again on resuming. Dispatch holds back revoking a parked
+ * built-in command for up to maxExtensionCleanupTimeMs while it settles, so a
+ * deadline or abort that lands during the park throws from this site and the
+ * command can still release what it holds.
  */
 export function createSuspendableCheckpoint(
   budget: CommandExecutionBudget | undefined,
   site: string,
+  signal?: AbortSignal,
 ): (force?: boolean) => Promise<void> | undefined {
   let calls = 0;
+  const check = (): void => {
+    budget?.throwIfAborted(site);
+    if (signal?.aborted) {
+      throw new ExecutionAbortedError("", `bash: ${site} aborted\n`);
+    }
+  };
   return (force = false) => {
     if (!budget || (!force && (calls++ & 63) !== 0)) return undefined;
-    budget.throwIfAborted(site);
+    check();
     const pending = budget.yieldIfDue();
-    return pending && resumeChecked(pending, budget, site);
+    return pending && resumeChecked(pending, check);
   };
 }
 
 async function resumeChecked(
   pending: Promise<void>,
-  budget: CommandExecutionBudget,
-  site: string,
+  check: () => void,
 ): Promise<void> {
   await pending;
-  budget.throwIfAborted(site);
+  check();
 }
 
 /** Release a checked pipeline intermediate without exposing refund authority

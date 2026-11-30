@@ -159,8 +159,6 @@ async function processContent(
     : undefined;
 
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
-    const pending = suspend?.();
-    if (pending) await withDefenseContext("park", () => pending);
     const state: SedState = {
       ...createInitialState(totalLines, filename, rangeStates),
       patternSpace: lines[lineIndex],
@@ -184,6 +182,8 @@ async function processContent(
     // Reset lines consumed counter for this cycle
     state.linesConsumedInCycle = 0;
     do {
+      const pending = suspend?.();
+      if (pending) await withDefenseContext("park", () => pending);
       checkpoint?.();
       cycleIterations++;
       if (cycleIterations > maxCycleIterations) {
@@ -384,7 +384,11 @@ export const sedCommand: RuntimeCommand = {
       return showHelp(sedHelp);
     }
     const checkpoint = createCommandCheckpoint(ctx.executionScope, "sed");
-    const suspend = createSuspendableCheckpoint(ctx.executionScope, "sed");
+    const suspend = createSuspendableCheckpoint(
+      ctx.executionScope,
+      "sed",
+      ctx.signal,
+    );
 
     const scripts: string[] = [];
     const scriptFiles: string[] = [];

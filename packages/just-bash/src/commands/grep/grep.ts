@@ -554,7 +554,11 @@ export const grepCommand: RuntimeCommand = {
       results: 0,
       maxOperations: ctx.limits.maxGlobOperations,
       maxResults: ctx.limits.maxArrayElements,
-      suspend: createSuspendableCheckpoint(ctx.executionScope, "grep"),
+      suspend: createSuspendableCheckpoint(
+        ctx.executionScope,
+        "grep",
+        ctx.signal,
+      ),
     };
     const appendFiles = (entries: FileEntry[]): void => {
       if (entries.length > traversalBudget.maxResults - filesToSearch.length) {
@@ -711,14 +715,14 @@ export const grepCommand: RuntimeCommand = {
               content = await ctx.fs.readFile(filePath);
             }
 
-            // Park before a scan, never inside one: every file shares one
-            // regex, and a park mid-scan would let another scan move its
-            // lastIndex. The batch's files resume together, so each checks
-            // again before scanning.
-            for (let p = traversalBudget.suspend(true); p; ) {
+            // Inline in the scan's own continuation: an async helper would let
+            // every file of the batch re-check before any of them scans.
+            for (
+              let p = traversalBudget.suspend(true);
+              p;
+              p = traversalBudget.suspend(true)
+            )
               await p;
-              p = traversalBudget.suspend(true);
-            }
             const result = searchContent(content, regex, {
               invertMatch,
               showLineNumbers,

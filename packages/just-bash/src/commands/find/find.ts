@@ -385,11 +385,14 @@ export const findCommand: RuntimeCommand = {
         item: WorkItem,
       ): Promise<ProcessedNode | null> {
         const { path: currentPath, depth, typeInfo } = item;
-        // A batch's nodes resume together, so each checks again.
-        for (let p = traversalBudget.suspendIfDue(true); p; ) {
+        // Inline in the node's own continuation: an async helper would let
+        // every node of the batch re-check before any of them does its work.
+        for (
+          let p = traversalBudget.suspendIfDue(true);
+          p;
+          p = traversalBudget.suspendIfDue(true)
+        )
           await p;
-          p = traversalBudget.suspendIfDue(true);
-        }
         traversalBudget.visit(depth);
         traceCounters.nodeCount++;
 
@@ -757,8 +760,6 @@ export const findCommand: RuntimeCommand = {
                 });
               }
             }
-            const pending = traversalBudget.suspendIfDue(true);
-            if (pending) await pending;
           }
 
           // Fill in childIndices from parentChildMap
@@ -858,8 +859,6 @@ export const findCommand: RuntimeCommand = {
                 childOrders.set(orderIndex, childIndices);
               }
             }
-            const pending = traversalBudget.suspendIfDue(true);
-            if (pending) await pending;
           }
 
           // Build result in pre-order with an explicit stack.

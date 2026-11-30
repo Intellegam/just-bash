@@ -98,6 +98,8 @@ export type RunCommandFn = (
 
 interface RevocableCommandContext {
   context: RuntimeCommandContext;
+  /** Abort the command's signal while leaving its capabilities usable. */
+  cancel(): void;
   revoke(): void;
 }
 
@@ -332,6 +334,13 @@ function createRevocableCommandContext(
       Object.create(Object.getPrototypeOf(context)),
       descriptors,
     ) as RuntimeCommandContext,
+    cancel() {
+      if (!facadeAbort.signal.aborted) {
+        facadeAbort.abort(
+          new ExecutionAbortedError("", `bash: ${commandName} aborted\n`),
+        );
+      }
+    },
     revoke() {
       active = false;
       if (!facadeAbort.signal.aborted) {
@@ -349,16 +358,19 @@ function createRevocableCommandContext(
 async function runWithExecutionDeadline(
   run: () => Promise<ExecResult>,
   context: RuntimeCommandContext,
-  revoke: () => void,
+  contexts: Pick<RevocableCommandContext, "cancel" | "revoke">,
   commandName: string,
   rawScope: ExecutionScope,
   rawSignal: AbortSignal | undefined,
   awaitSettlementAfterCancel: boolean,
+  letParkedCommandSettle: boolean,
 ): Promise<ExecResult> {
+  const revoke = contexts.revoke;
   const remainingMs =
     rawScope.remainingTimeMs() ?? context.limits.maxExecutionTimeMs;
   const graceMs = context.limits.maxExtensionCleanupTimeMs;
   let deadlineTimer: ReturnType<typeof _setTimeoutIfFinite>;
+  let parkedTimer: ReturnType<typeof _setTimeoutIfFinite>;
   let abortListener: (() => void) | undefined;
   let graceTimer: ReturnType<typeof _setTimeoutIfFinite>;
 
@@ -369,17 +381,32 @@ async function runWithExecutionDeadline(
   );
   const aborted = new Promise<{ kind: "abort" } | { kind: "deadline" }>(
     (resolve) => {
-      const finishAbort = () => {
+      const finish = (kind: "abort" | "deadline") => {
         revoke();
-        resolve({ kind: "abort" });
+        resolve({ kind });
       };
+      // A command parked on the host loop (ExecutionScope.yieldIfDue) resumes
+      // before it is revoked, so it reports the cancellation from its own site
+      // and releases what it holds; one that has not settled by graceMs is
+      // revoked as any other.
+      const cancel = (kind: "abort" | "deadline") => {
+        if (!letParkedCommandSettle || !rawScope.parked) {
+          finish(kind);
+          return;
+        }
+        if (kind === "abort") contexts.cancel();
+        if (parkedTimer === undefined) {
+          parkedTimer = _setTimeoutIfFinite(() => finish(kind), graceMs);
+        }
+      };
+      const finishAbort = () => cancel("abort");
       abortListener = finishAbort;
       rawSignal?.addEventListener("abort", finishAbort, { once: true });
       if (rawSignal?.aborted) finishAbort();
-      deadlineTimer = _setTimeoutIfFinite(() => {
-        revoke();
-        resolve({ kind: "deadline" });
-      }, remainingMs);
+      deadlineTimer = _setTimeoutIfFinite(
+        () => cancel("deadline"),
+        remainingMs,
+      );
     },
   );
 
@@ -418,6 +445,7 @@ async function runWithExecutionDeadline(
   } finally {
     revoke();
     _clearFiniteTimeout(deadlineTimer);
+    _clearFiniteTimeout(parkedTimer);
     _clearFiniteTimeout(graceTimer);
     if (abortListener) {
       rawSignal?.removeEventListener("abort", abortListener);
@@ -970,6 +998,7 @@ export async function executeExternalCommand(
   };
   const originalCommand = (cmd as RuntimeCommand).internalOriginalCommand;
   let revokeOriginalCommandContext = () => {};
+  let cancelOriginalCommandContext = () => {};
   if (originalCommand) {
     const originalContextDescriptors = Object.getOwnPropertyDescriptors(cmdCtx);
     originalContextDescriptors.executionScope = {
@@ -991,6 +1020,7 @@ export async function executeExternalCommand(
       originalCommand.name,
     );
     revokeOriginalCommandContext = originalRevocable.revoke;
+    cancelOriginalCommandContext = originalRevocable.cancel;
     cmdCtx.origCommand = (originalArgs) => {
       const executeOriginal = () =>
         originalCommand.execute(originalArgs, guardedOriginalCmdCtx);
@@ -1004,9 +1034,15 @@ export async function executeExternalCommand(
     revocable.context,
     commandName,
   );
-  const revokeCommandContexts = () => {
-    revocable.revoke();
-    revokeOriginalCommandContext();
+  const commandContexts = {
+    cancel: () => {
+      revocable.cancel();
+      cancelOriginalCommandContext();
+    },
+    revoke: () => {
+      revocable.revoke();
+      revokeOriginalCommandContext();
+    },
   };
 
   try {
@@ -1022,12 +1058,13 @@ export async function executeExternalCommand(
       runWithExecutionDeadline(
         runCommand,
         guardedCmdCtx,
-        revokeCommandContexts,
+        commandContexts,
         commandName,
         ctx.executionScope,
         ctx.state.signal,
         (cmd as RuntimeCommand).internalHoldsWorkerAfterCancel === true &&
           ctx.invokeTool !== undefined,
+        !cmd.internalIsExtension,
       );
 
     const commandResult = cmd.trusted

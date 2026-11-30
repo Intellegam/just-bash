@@ -234,18 +234,15 @@ export class FileTraversalBudget {
   private entries = 0;
   private discoveredEntries = 1;
   private work = 0;
-  private readonly suspend: (force?: boolean) => Promise<void> | undefined;
+  /** See createSuspendableCheckpoint; unforced calls check one time in 64. */
+  readonly suspendIfDue: (force?: boolean) => Promise<void> | undefined;
 
   constructor(private readonly options: TraversalBudgetOptions) {
-    this.suspend = createSuspendableCheckpoint(
+    this.suspendIfDue = createSuspendableCheckpoint(
       options.executionScope,
       options.site,
+      options.signal,
     );
-  }
-
-  /** See createSuspendableCheckpoint; unforced calls check one time in 64. */
-  suspendIfDue(force = false): Promise<void> | undefined {
-    return this.suspend(force);
   }
 
   checkpoint(work = 1): void {

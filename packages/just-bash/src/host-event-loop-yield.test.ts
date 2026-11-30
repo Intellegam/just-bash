@@ -87,12 +87,23 @@ beforeAll(async () => {
   );
 });
 
+// About 12 ms to scan each file, so a batch of 50 scanned without a park
+// between its files would block for over half a second.
+const SEARCH_TREE = tree(10, 100, 300);
+
 describe("host event loop during long commands", () => {
   it.each([
     [
-      "grep -R over thousands of files",
-      tree(50, 100, 40),
+      "grep -R over a thousand files",
+      SEARCH_TREE,
       `grep -R -c -E '${BACKTRACKING_PATTERN}' /data`,
+      "grep",
+    ],
+    [
+      "rg over a thousand files",
+      SEARCH_TREE,
+      `rg -c '${BACKTRACKING_PATTERN}' /data`,
+      // rg matches through grep's search engine, whose deadline reports as grep.
       "grep",
     ],
     [
@@ -129,7 +140,7 @@ describe("host event loop during long commands", () => {
     "stops grep -R when a host timer aborts the signal",
     async () => {
       // Without the deadline, this search runs for several seconds.
-      const bash = bashOver(tree(50, 100, 40), 60_000);
+      const bash = bashOver(SEARCH_TREE, 60_000);
       const controller = new AbortController();
       const abort = setTimeout(() => controller.abort(), 200);
 
@@ -142,7 +153,7 @@ describe("host event loop during long commands", () => {
 
         expect(seen.result).toMatchObject({
           stdout: "",
-          stderr: "bash: execution aborted\n",
+          stderr: "bash: grep aborted\n",
           exitCode: 124,
         });
         expect(seen.elapsedMs).toBeLessThan(1_000);
@@ -160,7 +171,8 @@ describe("host event loop during long commands", () => {
   ])(
     "keeps %s output in file order across parks",
     async (_command, script) => {
-      const files = tree(10, 100, 10);
+      // About a second of work here, far beyond the 50 ms before a park.
+      const files = tree(20, 100, 10);
       const expected = Object.keys(files)
         .sort()
         .map((path) => {

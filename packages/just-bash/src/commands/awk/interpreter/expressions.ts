@@ -384,7 +384,7 @@ async function callUserFunction(
   args: AwkExpr[],
 ): Promise<AwkValue> {
   assertAwkDefenseContext(ctx, "user function call");
-  const pending = ctx.checkpoint();
+  const pending = ctx.suspend();
   if (pending) await withDefenseContext(ctx, "park", () => pending);
   // Check recursion depth limit
   ctx.currentRecursionDepth++;
@@ -667,7 +667,7 @@ async function evalGetline(
 ): Promise<AwkValue> {
   assertAwkDefenseContext(ctx, "getline evaluation");
   // Each getline reads input, so a run of them outside any loop must stop too.
-  const pending = ctx.checkpoint(true);
+  const pending = ctx.suspend(true);
   if (pending) await withDefenseContext(ctx, "park", () => pending);
   // "cmd" | getline - read from command pipe
   if (command) {

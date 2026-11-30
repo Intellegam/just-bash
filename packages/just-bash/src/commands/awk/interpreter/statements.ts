@@ -381,7 +381,7 @@ async function executeWhile(
         ctx.output,
       );
     }
-    const pending = ctx.checkpoint();
+    const pending = ctx.suspend();
     if (pending) await withDefenseContext(ctx, "park", () => pending);
 
     ctx.loopContinue = false;
@@ -418,7 +418,7 @@ async function executeDoWhile(
         ctx.output,
       );
     }
-    const pending = ctx.checkpoint();
+    const pending = ctx.suspend();
     if (pending) await withDefenseContext(ctx, "park", () => pending);
 
     ctx.loopContinue = false;
@@ -483,7 +483,7 @@ async function executeFor(
         ctx.output,
       );
     }
-    const pending = ctx.checkpoint();
+    const pending = ctx.suspend();
     if (pending) await withDefenseContext(ctx, "park", () => pending);
 
     ctx.loopContinue = false;
@@ -519,7 +519,7 @@ async function executeForIn(
   if (!array) return;
 
   for (const key of Object.keys(array)) {
-    const pending = ctx.checkpoint();
+    const pending = ctx.suspend();
     if (pending) await withDefenseContext(ctx, "park", () => pending);
     ctx.vars[stmt.variable] = key;
 
