@@ -37,11 +37,15 @@ export const _setTimeout: typeof globalThis.setTimeout = ((
 
 export const _clearTimeout: typeof globalThis.clearTimeout = nativeClearTimeout;
 
-/** Run `callback` on a later macrotask of the host event loop. */
+/**
+ * Run trusted infrastructure `callback` on a later macrotask of the host event
+ * loop. Unbound on purpose: a bound callback is dropped once its execution is
+ * deactivated, which would leave a parked command's promise pending forever.
+ * Code awaiting the promise resumes in its own context.
+ */
 export function _setImmediate(callback: () => void): void {
-  const bound = bindTimerCallback(callback);
-  if (nativeSetImmediate) nativeSetImmediate(bound);
-  else nativeSetTimeout(bound, 0);
+  if (nativeSetImmediate) nativeSetImmediate(callback);
+  else nativeSetTimeout(callback, 0);
 }
 
 const MAX_NATIVE_TIMEOUT_MS = 2_147_483_647;
