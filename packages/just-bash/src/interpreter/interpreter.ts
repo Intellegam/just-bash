@@ -428,6 +428,9 @@ export class Interpreter {
   private async executeStatement(node: StatementNode): Promise<ExecResult> {
     this.assertDefenseContext("statement");
 
+    const pendingYield = this.ctx.executionScope.yieldIfDue();
+    if (pendingYield) await pendingYield;
+
     // Check for abort signal (cooperative cancellation by timeout command)
     if (this.ctx.state.signal?.aborted) {
       throw new ExecutionAbortedError();

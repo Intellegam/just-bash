@@ -13,6 +13,7 @@ import {
 } from "../../encoding.js";
 import {
   createCommandCheckpoint,
+  createSuspendableCheckpoint,
   type ResourceLease,
 } from "../../execution-scope.js";
 import { rethrowFatalExecutionError } from "../../fatal-execution-error.js";
@@ -608,6 +609,8 @@ async function walkDirectory(
 
     for (const entry of entries) {
       budget.checkpoint();
+      const pending = budget.suspendIfDue();
+      if (pending) await pending;
       const name = entry.name;
 
       // Skip common ignored directories (VCS, node_modules, etc.)
@@ -1134,6 +1137,7 @@ async function searchFiles(
 ): Promise<ExecResult> {
   const matcherCheckpoint = createMatcherCheckpoint(ctx);
   const jsonCheckpoint = createCommandCheckpoint(ctx.executionScope, "rg");
+  const suspend = createSuspendableCheckpoint(ctx.executionScope, "rg");
   let stdout = "";
   let anyMatch = false;
   const errors = new BoundedStringBuilder(
@@ -1182,6 +1186,14 @@ async function searchFiles(
             ? file
             : "";
         try {
+          // Park before a scan, never inside one: every file shares one
+          // regex, and a park mid-scan would let another scan move its
+          // lastIndex. The batch's files resume together, so each checks
+          // again before scanning.
+          for (let p = suspend(true); p; ) {
+            await p;
+            p = suspend(true);
+          }
           const result = searchContent(content, regex, {
             invertMatch: options.invertMatch,
             showLineNumbers: effectiveLineNumbers,
@@ -1331,6 +1343,8 @@ async function searchFiles(
       }
       (res as { lease?: ResourceLease }).lease?.release();
     }
+    const pending = suspend(true);
+    if (pending) await pending;
   }
 
   // Finalize JSON output

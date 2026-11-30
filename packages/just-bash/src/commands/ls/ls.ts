@@ -405,6 +405,8 @@ async function sortNames(
     traversalBudget?.checkpoint(sorted.length);
     const keys = new Map<string, number>();
     for (const name of sorted) {
+      const pending = traversalBudget?.suspendIfDue();
+      if (pending) await pending;
       try {
         const stat = await ctx.fs.lstat(resolve(name));
         keys.set(
@@ -590,6 +592,8 @@ async function listPath(
           }),
         );
         entryStats.push(...batchResults);
+        const pending = traversalBudget.suspendIfDue(true);
+        if (pending) await pending;
       }
 
       // Sort to maintain original order (entries were already sorted)
@@ -626,6 +630,8 @@ async function listPath(
           }),
         );
         classified.push(...batchResults);
+        const pending = traversalBudget.suspendIfDue(true);
+        if (pending) await pending;
       }
 
       appendLsLines(stdout, classified);
@@ -668,6 +674,8 @@ async function listPath(
             }),
           );
           dirEntries.push(...results.filter((r) => r.isDirectory));
+          const pending = traversalBudget.suspendIfDue(true);
+          if (pending) await pending;
         }
       }
 
@@ -697,6 +705,8 @@ async function listPath(
       const subResults: { name: string; result: ExecResult }[] = [];
 
       for (const dir of dirEntries) {
+        const pending = traversalBudget.suspendIfDue(true);
+        if (pending) await pending;
         const subPath = path === "." ? `./${dir.name}` : `${path}/${dir.name}`;
         const result = await listPath(
           subPath,

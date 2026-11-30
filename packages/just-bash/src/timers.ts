@@ -15,6 +15,10 @@ const nativeSetTimeout = globalThis.setTimeout.bind(globalThis);
 const nativeClearTimeout = globalThis.clearTimeout.bind(globalThis);
 const nativeSetInterval = globalThis.setInterval.bind(globalThis);
 const nativeClearInterval = globalThis.clearInterval.bind(globalThis);
+const nativeSetImmediate =
+  typeof globalThis.setImmediate === "function"
+    ? globalThis.setImmediate.bind(globalThis)
+    : undefined;
 
 type TimerCallback = (...args: unknown[]) => unknown;
 
@@ -32,6 +36,13 @@ export const _setTimeout: typeof globalThis.setTimeout = ((
 }) as typeof globalThis.setTimeout;
 
 export const _clearTimeout: typeof globalThis.clearTimeout = nativeClearTimeout;
+
+/** Run `callback` on a later macrotask of the host event loop. */
+export function _setImmediate(callback: () => void): void {
+  const bound = bindTimerCallback(callback);
+  if (nativeSetImmediate) nativeSetImmediate(bound);
+  else nativeSetTimeout(bound, 0);
+}
 
 const MAX_NATIVE_TIMEOUT_MS = 2_147_483_647;
 

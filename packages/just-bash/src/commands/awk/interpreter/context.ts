@@ -110,8 +110,11 @@ export interface AwkRuntimeContext {
   // Defense context invariant flag propagated from RuntimeCommandContext
   requireDefenseContext?: boolean;
 
-  /** Throws once the execution deadline or abort signal is reached. */
-  checkpoint: (force?: boolean) => void;
+  /**
+   * Throws once the execution deadline or abort signal is reached; await the
+   * promise it may return before continuing.
+   */
+  checkpoint: (force?: boolean) => Promise<void> | undefined;
 }
 
 export interface CreateContextOptions {
@@ -127,7 +130,7 @@ export interface CreateContextOptions {
   ) => Promise<{ stdout: string; stderr: string; exitCode: number }>;
   coverage?: FeatureCoverageWriter;
   requireDefenseContext?: boolean;
-  checkpoint?: (force?: boolean) => void;
+  checkpoint?: (force?: boolean) => Promise<void> | undefined;
 }
 
 export function createRuntimeContext(
@@ -144,7 +147,7 @@ export function createRuntimeContext(
     exec,
     coverage,
     requireDefenseContext,
-    checkpoint = () => {},
+    checkpoint = () => undefined,
   } = options;
 
   return {

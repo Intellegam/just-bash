@@ -1,5 +1,8 @@
 import { decodeBytesToUtf8 } from "../../encoding.js";
-import { createCommandCheckpoint } from "../../execution-scope.js";
+import {
+  createCommandCheckpoint,
+  createSuspendableCheckpoint,
+} from "../../execution-scope.js";
 import { rethrowFatalExecutionError } from "../../fatal-execution-error.js";
 import { ExecutionLimitError } from "../../interpreter/errors.js";
 import type { UserRegex } from "../../regex/index.js";
@@ -42,6 +45,7 @@ interface GrepTraversalBudget {
   results: number;
   maxOperations: number;
   maxResults: number;
+  suspend: (force?: boolean) => Promise<void> | undefined;
 }
 
 function getMatcherWorkLimit(ctx: RuntimeCommandContext): number {
@@ -550,6 +554,7 @@ export const grepCommand: RuntimeCommand = {
       results: 0,
       maxOperations: ctx.limits.maxGlobOperations,
       maxResults: ctx.limits.maxArrayElements,
+      suspend: createSuspendableCheckpoint(ctx.executionScope, "grep"),
     };
     const appendFiles = (entries: FileEntry[]): void => {
       if (entries.length > traversalBudget.maxResults - filesToSearch.length) {
@@ -706,6 +711,14 @@ export const grepCommand: RuntimeCommand = {
               content = await ctx.fs.readFile(filePath);
             }
 
+            // Park before a scan, never inside one: every file shares one
+            // regex, and a park mid-scan would let another scan move its
+            // lastIndex. The batch's files resume together, so each checks
+            // again before scanning.
+            for (let p = traversalBudget.suspend(true); p; ) {
+              await p;
+              p = traversalBudget.suspend(true);
+            }
             const result = searchContent(content, regex, {
               invertMatch,
               showLineNumbers,
@@ -767,6 +780,8 @@ export const grepCommand: RuntimeCommand = {
           }
         }
       }
+      const pending = traversalBudget.suspend(true);
+      if (pending) await pending;
     }
 
     // Exit codes: 0 = a line was selected, 1 = no line was selected, 2 = error.
@@ -835,6 +850,8 @@ async function expandRecursiveGlob(
       const entryPath = baseDir === "." ? entry : `${baseDir}/${entry}`;
       const fullEntryPath = ctx.fs.resolvePath(ctx.cwd, entryPath);
       useTraversalOperation(budget);
+      const pending = budget.suspend();
+      if (pending) await pending;
       const entryStat = await ctx.fs.stat(fullEntryPath);
 
       if (entryStat.isDirectory) {
@@ -944,16 +961,11 @@ async function expandGlobPatternWithTypes(
 async function expandRecursiveWithTypes(
   path: string,
   ctx: RuntimeCommandContext,
-  includePatterns: string[] = [],
-  excludePatterns: string[] = [],
-  excludeDirPatterns: string[] = [],
-  knownIsFile?: boolean,
-  budget: GrepTraversalBudget = {
-    operations: 0,
-    results: 0,
-    maxOperations: ctx.limits.maxGlobOperations,
-    maxResults: ctx.limits.maxArrayElements,
-  },
+  includePatterns: string[],
+  excludePatterns: string[],
+  excludeDirPatterns: string[],
+  knownIsFile: boolean | undefined,
+  budget: GrepTraversalBudget,
   result: FileEntry[] = [],
   depth = 0,
 ): Promise<FileEntry[]> {
@@ -1026,6 +1038,8 @@ async function expandRecursiveWithTypes(
       const entries = await ctx.fs.readdirWithFileTypes(fullPath);
       for (const entry of entries) {
         useTraversalOperation(budget);
+        const pending = budget.suspend();
+        if (pending) await pending;
         if (entry.name.startsWith(".")) continue; // Skip hidden files
 
         const entryPath = path === "." ? entry.name : `${path}/${entry.name}`;
@@ -1046,6 +1060,8 @@ async function expandRecursiveWithTypes(
       const entries = await ctx.fs.readdir(fullPath);
       for (const entry of entries) {
         useTraversalOperation(budget);
+        const pending = budget.suspend();
+        if (pending) await pending;
         if (entry.startsWith(".")) continue; // Skip hidden files
 
         const entryPath = path === "." ? entry : `${path}/${entry}`;

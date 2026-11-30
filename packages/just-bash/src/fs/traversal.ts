@@ -1,4 +1,7 @@
-import type { CommandExecutionBudget } from "../execution-scope.js";
+import {
+  type CommandExecutionBudget,
+  createSuspendableCheckpoint,
+} from "../execution-scope.js";
 import {
   ExecutionAbortedError,
   ExecutionLimitError,
@@ -231,8 +234,19 @@ export class FileTraversalBudget {
   private entries = 0;
   private discoveredEntries = 1;
   private work = 0;
+  private readonly suspend: (force?: boolean) => Promise<void> | undefined;
 
-  constructor(private readonly options: TraversalBudgetOptions) {}
+  constructor(private readonly options: TraversalBudgetOptions) {
+    this.suspend = createSuspendableCheckpoint(
+      options.executionScope,
+      options.site,
+    );
+  }
+
+  /** See createSuspendableCheckpoint; unforced calls check one time in 64. */
+  suspendIfDue(force = false): Promise<void> | undefined {
+    return this.suspend(force);
+  }
 
   checkpoint(work = 1): void {
     if (this.options.signal?.aborted) throw new ExecutionAbortedError();
@@ -348,6 +362,8 @@ export async function traverseFileTree(
 
   while (stack.length > 0) {
     budget.checkpoint(0);
+    const pending = budget.suspendIfDue();
+    if (pending) await pending;
     const item = stack.pop();
     if (!item) break;
 

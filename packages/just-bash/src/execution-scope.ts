@@ -4,7 +4,12 @@ import {
   ExecutionLimitError,
 } from "./interpreter/errors.js";
 import type { ExecutionLimits } from "./limits.js";
-import { _clearFiniteTimeout, _setTimeoutIfFinite } from "./timers.js";
+import { _performanceNow } from "./security/trusted-globals.js";
+import {
+  _clearFiniteTimeout,
+  _setImmediate,
+  _setTimeoutIfFinite,
+} from "./timers.js";
 import type { ExecResult } from "./types.js";
 
 export interface ResourceLease {
@@ -30,6 +35,7 @@ export interface CommandExecutionBudget {
   enterDepth(kind: string, site?: string): ResourceLease;
   enterDepth(kind: string, maximum: number, site?: string): ResourceLease;
   throwIfAborted(site?: string): void;
+  yieldIfDue(): Promise<void> | undefined;
   remainingTimeMs(): number;
   registerCleanup(cleanup: Cleanup): () => void;
 }
@@ -38,6 +44,7 @@ type Cleanup = () => void | Promise<void>;
 /** How long Bash.exec() waits for cancelled worker threads to exit. */
 const WORKER_EXIT_TIMEOUT_MS = 5_000;
 const OUTPUT_RELEASE_AUTHORITY = Object.freeze(Object.create(null) as object);
+const YIELD_INTERVAL_MS = 50;
 
 /**
  * Security-sensitive accounting shared by every interpreter descended from a
@@ -61,6 +68,8 @@ export class ExecutionScope {
   private poisoned: ExecutionLimitError | ExecutionAbortedError | undefined;
   private closed = false;
   private readonly startedAt = Date.now();
+  private lastYieldAt = _performanceNow();
+  private pendingYield: Promise<void> | undefined;
 
   /** Bytes still available for prospective intermediate allocations. */
   get remainingLiveBytes(): number {
@@ -378,6 +387,39 @@ export class ExecutionScope {
     }
   }
 
+  /**
+   * Park the caller on a host macrotask once YIELD_INTERVAL_MS have passed
+   * since the last park, so host timers and I/O, including this execution's
+   * own deadline timer and abort signal, are not starved by long work that
+   * resolves only on microtasks. Returns undefined when no park is due, so
+   * the hot path allocates nothing; concurrent callers share one park.
+   *
+   * Work inside one synchronous call (one large regex scan, a whole-file
+   * split, jq, sort, compression) still blocks for its full duration. The
+   * deadline is wall-clock time, so time other host work takes while a
+   * command is parked counts against it.
+   */
+  yieldIfDue(): Promise<void> | undefined {
+    if (this.pendingYield) return this.pendingYield;
+    if (
+      _performanceNow() - this.lastYieldAt < YIELD_INTERVAL_MS ||
+      // Near the deadline, run on to it: a park that spans the deadline lets
+      // a command's dispatch timer revoke it before the command reports the
+      // deadline and flushes its pending output from its own site.
+      this.remainingTimeMs() < YIELD_INTERVAL_MS
+    ) {
+      return undefined;
+    }
+    this.pendingYield = new Promise<void>((resolve) => {
+      _setImmediate(() => {
+        this.pendingYield = undefined;
+        this.lastYieldAt = _performanceNow();
+        resolve();
+      });
+    });
+    return this.pendingYield;
+  }
+
   remainingTimeMs(): number {
     return Math.max(
       0,
@@ -516,6 +558,7 @@ export function createCommandExecutionBudget(
       enumerable: true,
       value: scope.throwIfAborted.bind(scope),
     },
+    yieldIfDue: { enumerable: true, value: scope.yieldIfDue.bind(scope) },
     remainingTimeMs: {
       enumerable: true,
       value: scope.remainingTimeMs.bind(scope),
@@ -544,6 +587,36 @@ export function createCommandCheckpoint(
   return (force = false) => {
     if (force || (calls++ & 63) === 0) budget?.throwIfAborted(site);
   };
+}
+
+/**
+ * The awaitable counterpart of createCommandCheckpoint, for loops that are
+ * already async. With the same sampling it checks the deadline and abort
+ * signal, then returns a promise when a park on the host event loop is due
+ * (see ExecutionScope.yieldIfDue). The checks run again on resuming, so a
+ * cancellation that lands during the park throws from this command's site,
+ * as it would have without parking.
+ */
+export function createSuspendableCheckpoint(
+  budget: CommandExecutionBudget | undefined,
+  site: string,
+): (force?: boolean) => Promise<void> | undefined {
+  let calls = 0;
+  return (force = false) => {
+    if (!budget || (!force && (calls++ & 63) !== 0)) return undefined;
+    budget.throwIfAborted(site);
+    const pending = budget.yieldIfDue();
+    return pending && resumeChecked(pending, budget, site);
+  };
+}
+
+async function resumeChecked(
+  pending: Promise<void>,
+  budget: CommandExecutionBudget,
+  site: string,
+): Promise<void> {
+  await pending;
+  budget.throwIfAborted(site);
 }
 
 /** Release a checked pipeline intermediate without exposing refund authority
