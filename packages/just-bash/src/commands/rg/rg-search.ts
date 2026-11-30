@@ -1164,7 +1164,6 @@ async function searchFiles(
   outer: for (let i = 0; i < files.length; i += BATCH_SIZE) {
     const batch = files.slice(i, i + BATCH_SIZE);
 
-    const heldLeases = new Set<ResourceLease>();
     const results = await Promise.all(
       batch.map(async (file) => {
         const filePath = ctx.fs.resolvePath(ctx.cwd, file);
@@ -1227,7 +1226,6 @@ async function searchFiles(
           // JSON formatting below needs the source after this task ends, so
           // transfer lease ownership with the returned batch item.
           if (options.json && result.matched) {
-            if (lease) heldLeases.add(lease);
             return { file, result, content, isBinary: false, lease };
           }
 
@@ -1238,12 +1236,7 @@ async function searchFiles(
           throw error;
         }
       }),
-    ).catch((error: unknown) => {
-      // Files that finished before another failed hold their --json leases.
-      // A revoked context's leases cannot be released, so leave those.
-      if (!ctx.signal?.aborted) for (const lease of heldLeases) lease.release();
-      throw error;
-    });
+    );
 
     for (const res of results) {
       if (!res) continue;
