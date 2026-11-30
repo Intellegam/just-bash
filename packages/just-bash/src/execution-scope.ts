@@ -401,7 +401,13 @@ export class ExecutionScope {
    */
   yieldIfDue(): Promise<void> | undefined {
     if (this.pendingYield) return this.pendingYield;
-    if (_performanceNow() - this.lastYieldAt < YIELD_INTERVAL_MS) {
+    if (
+      _performanceNow() - this.lastYieldAt < YIELD_INTERVAL_MS ||
+      // Near the deadline, run on to it: a park that spans the deadline lets
+      // the dispatch deadline timer revoke the command first, which reports
+      // a less specific diagnostic and can drop awk's buffered output.
+      this.remainingTimeMs() < YIELD_INTERVAL_MS
+    ) {
       return undefined;
     }
     this.pendingYield = new Promise<void>((resolve) => {
@@ -412,11 +418,6 @@ export class ExecutionScope {
       });
     });
     return this.pendingYield;
-  }
-
-  /** True while `park`, returned by yieldIfDue, has not yet resumed. */
-  isParkedOn(park: Promise<void>): boolean {
-    return park === this.pendingYield;
   }
 
   remainingTimeMs(): number {
@@ -590,40 +591,36 @@ export function createCommandCheckpoint(
 
 /**
  * The awaitable counterpart of createCommandCheckpoint, for loops that are
- * already async. With the same sampling it checks the deadline and the abort
- * signals, then returns a promise when a park on the host event loop is due
+ * already async. With the same sampling it checks the deadline and abort
+ * signal, then returns a promise when a park on the host event loop is due
  * (see ExecutionScope.yieldIfDue); callers must await it before continuing.
- * The checks run again on resuming. Dispatch holds back revoking a parked
- * built-in command for up to maxExtensionCleanupTimeMs while it settles, so a
- * deadline or abort that lands during the park throws from this site and the
- * command can still release what it holds.
+ * The checks run again on resuming.
+ *
+ * A deadline or abort always ends the command with exit 124. Whether this
+ * site or the dispatch layer, whose timer can fire during a park, writes the
+ * diagnostic, and whether the command's own cleanup such as awk's output
+ * flush still runs, is best effort, as for any command that awaits real I/O.
  */
 export function createSuspendableCheckpoint(
   budget: CommandExecutionBudget | undefined,
   site: string,
-  signal?: AbortSignal,
 ): (force?: boolean) => Promise<void> | undefined {
   let calls = 0;
-  const check = (): void => {
-    budget?.throwIfAborted(site);
-    if (signal?.aborted) {
-      throw new ExecutionAbortedError("", `bash: ${site} aborted\n`);
-    }
-  };
   return (force = false) => {
     if (!budget || (!force && (calls++ & 63) !== 0)) return undefined;
-    check();
+    budget.throwIfAborted(site);
     const pending = budget.yieldIfDue();
-    return pending && resumeChecked(pending, check);
+    return pending && resumeChecked(pending, budget, site);
   };
 }
 
 async function resumeChecked(
   pending: Promise<void>,
-  check: () => void,
+  budget: CommandExecutionBudget,
+  site: string,
 ): Promise<void> {
   await pending;
-  check();
+  budget.throwIfAborted(site);
 }
 
 /** Release a checked pipeline intermediate without exposing refund authority

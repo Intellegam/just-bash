@@ -8,6 +8,13 @@ const MAX_GAP_MS = 250;
 const DEADLINE_MS = 1_500;
 const TEST_TIMEOUT_MS = 30_000;
 
+// Which layer reports a deadline or abort (the command or the dispatch
+// around it) is best effort, so the tests pin the exit status and the kind of
+// diagnostic, not its exact site.
+const DEADLINE_DIAGNOSTIC =
+  /^bash: [\w-]+ exceeded (?:its )?execution deadline(?: \(\d+ms\))?\n$/;
+const ABORT_DIAGNOSTIC = /^bash: [\w-]+ aborted\n$/;
+
 const LIMITS = {
   maxLoopIterations: 1_000_000_000,
   maxCommandCount: 1_000_000_000,
@@ -97,42 +104,31 @@ describe("host event loop during long commands", () => {
       "grep -R over a thousand files",
       SEARCH_TREE,
       `grep -R -c -E '${BACKTRACKING_PATTERN}' /data`,
-      "grep",
     ],
     [
       "rg over a thousand files",
       SEARCH_TREE,
       `rg -c '${BACKTRACKING_PATTERN}' /data`,
-      // rg matches through grep's search engine, whose deadline reports as
-      // grep; a deadline that lands while rg reads a batch is reported by the
-      // shared input budget it charges each read to.
-      "(grep|execution)",
     ],
     [
       "an awk loop over input records",
       { "/in.txt": "record\n".repeat(200_000) },
       `awk '{ for (i = 0; i < 1000; i++) n++ } END { print n }' /in.txt`,
-      "awk",
     ],
     [
       "a bash arithmetic for loop",
       {},
       "for ((i = 0; i < 1000000000; i++)); do :; done",
-      "execution",
     ],
   ])(
     "keeps host timers on time during %s",
-    async (_workload, files, script, site) => {
+    async (_workload, files, script) => {
       const bash = bashOver(files, DEADLINE_MS);
 
       const seen = await observeHostLoop(() => bash.exec(script));
 
       expect(seen.result).toMatchObject({ stdout: "", exitCode: 124 });
-      expect(seen.result.stderr).toMatch(
-        new RegExp(
-          `^bash: ${site} exceeded execution deadline \\(${DEADLINE_MS}ms\\)\\n$`,
-        ),
-      );
+      expect(seen.result.stderr).toMatch(DEADLINE_DIAGNOSTIC);
       expect(seen.timerFiredWhilePending).toBe(true);
       expect(seen.maxGapMs).toBeLessThan(MAX_GAP_MS);
     },
@@ -154,11 +150,8 @@ describe("host event loop during long commands", () => {
           }),
         );
 
-        expect(seen.result).toMatchObject({
-          stdout: "",
-          stderr: "bash: grep aborted\n",
-          exitCode: 124,
-        });
+        expect(seen.result).toMatchObject({ stdout: "", exitCode: 124 });
+        expect(seen.result.stderr).toMatch(ABORT_DIAGNOSTIC);
         expect(seen.elapsedMs).toBeLessThan(1_000);
         expect(seen.maxGapMs).toBeLessThan(MAX_GAP_MS);
       } finally {

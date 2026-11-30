@@ -162,11 +162,7 @@ export const awkCommand2: RuntimeCommand = {
         : undefined,
       coverage: ctx.coverage,
       requireDefenseContext: ctx.requireDefenseContext,
-      suspend: createSuspendableCheckpoint(
-        ctx.executionScope,
-        "awk",
-        ctx.signal,
-      ),
+      suspend: createSuspendableCheckpoint(ctx.executionScope, "awk"),
     });
     runtimeCtx.FS = fieldSepStr;
     // Use Object.assign with null-prototype to preserve safety

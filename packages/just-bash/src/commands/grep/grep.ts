@@ -554,11 +554,7 @@ export const grepCommand: RuntimeCommand = {
       results: 0,
       maxOperations: ctx.limits.maxGlobOperations,
       maxResults: ctx.limits.maxArrayElements,
-      suspend: createSuspendableCheckpoint(
-        ctx.executionScope,
-        "grep",
-        ctx.signal,
-      ),
+      suspend: createSuspendableCheckpoint(ctx.executionScope, "grep"),
     };
     const appendFiles = (entries: FileEntry[]): void => {
       if (entries.length > traversalBudget.maxResults - filesToSearch.length) {

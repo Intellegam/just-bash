@@ -384,11 +384,7 @@ export const sedCommand: RuntimeCommand = {
       return showHelp(sedHelp);
     }
     const checkpoint = createCommandCheckpoint(ctx.executionScope, "sed");
-    const suspend = createSuspendableCheckpoint(
-      ctx.executionScope,
-      "sed",
-      ctx.signal,
-    );
+    const suspend = createSuspendableCheckpoint(ctx.executionScope, "sed");
 
     const scripts: string[] = [];
     const scriptFiles: string[] = [];

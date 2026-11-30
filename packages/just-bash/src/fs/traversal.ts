@@ -241,7 +241,6 @@ export class FileTraversalBudget {
     this.suspendIfDue = createSuspendableCheckpoint(
       options.executionScope,
       options.site,
-      options.signal,
     );
   }
 

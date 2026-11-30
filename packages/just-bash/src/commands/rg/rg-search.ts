@@ -44,7 +44,7 @@ function createMatcherCheckpoint(ctx: RuntimeCommandContext): () => void {
 function createMatcherSuspend(
   ctx: RuntimeCommandContext,
 ): (force?: boolean) => Promise<void> | undefined {
-  return createSuspendableCheckpoint(ctx.executionScope, "grep", ctx.signal);
+  return createSuspendableCheckpoint(ctx.executionScope, "grep");
 }
 
 function isGzip(data: Uint8Array): boolean {
@@ -1164,7 +1164,8 @@ async function searchFiles(
   outer: for (let i = 0; i < files.length; i += BATCH_SIZE) {
     const batch = files.slice(i, i + BATCH_SIZE);
 
-    const settledResults = await Promise.allSettled(
+    const heldLeases = new Set<ResourceLease>();
+    const results = await Promise.all(
       batch.map(async (file) => {
         const filePath = ctx.fs.resolvePath(ctx.cwd, file);
         const fileData = await readFileContent(
@@ -1226,6 +1227,7 @@ async function searchFiles(
           // JSON formatting below needs the source after this task ends, so
           // transfer lease ownership with the returned batch item.
           if (options.json && result.matched) {
+            if (lease) heldLeases.add(lease);
             return { file, result, content, isBinary: false, lease };
           }
 
@@ -1236,22 +1238,12 @@ async function searchFiles(
           throw error;
         }
       }),
-    );
-    const failed = settledResults.find(
-      (settled) => settled.status === "rejected",
-    );
-    if (failed) {
-      // Files that finished before another failed may hold leases for --json.
-      for (const settled of settledResults) {
-        if (settled.status === "fulfilled") {
-          (settled.value as { lease?: ResourceLease } | null)?.lease?.release();
-        }
-      }
-      throw failed.reason;
-    }
-    const results = settledResults.flatMap((settled) =>
-      settled.status === "fulfilled" ? [settled.value] : [],
-    );
+    ).catch((error: unknown) => {
+      // Files that finished before another failed hold their --json leases.
+      // A revoked context's leases cannot be released, so leave those.
+      if (!ctx.signal?.aborted) for (const lease of heldLeases) lease.release();
+      throw error;
+    });
 
     for (const res of results) {
       if (!res) continue;
