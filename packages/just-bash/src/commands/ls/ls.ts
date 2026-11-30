@@ -214,6 +214,8 @@ export const lsCommand: RuntimeCommand = {
         reverse,
         traversalBudget,
       )) {
+        const pending = traversalBudget.suspendIfDue();
+        if (pending) await pending;
         // -d never descends, but each operand is still a filesystem visit and
         // is charged like one, so the limit bounds this list as it bounds a walk.
         traversalBudget.visit(0);
@@ -261,6 +263,8 @@ export const lsCommand: RuntimeCommand = {
       // before the stat rather than after the walk starts. A long operand list
       // otherwise does all its work before the budget can refuse any of it.
       // listPath is told not to charge it a second time.
+      const pending = traversalBudget.suspendIfDue();
+      if (pending) await pending;
       traversalBudget.visit(0);
       try {
         const stat = await ctx.fs.stat(ctx.fs.resolvePath(ctx.cwd, path));
@@ -315,6 +319,8 @@ export const lsCommand: RuntimeCommand = {
       reverse,
       traversalBudget,
     )) {
+      const pending = traversalBudget.suspendIfDue();
+      if (pending) await pending;
       await listOperand(path, false);
     }
 
@@ -327,6 +333,8 @@ export const lsCommand: RuntimeCommand = {
       reverse,
       traversalBudget,
     )) {
+      const pending = traversalBudget.suspendIfDue();
+      if (pending) await pending;
       if (stdout.byteLength > 0) stdout.append("\n");
       await listOperand(path, labelDirectories);
     }
@@ -405,6 +413,8 @@ async function sortNames(
     traversalBudget?.checkpoint(sorted.length);
     const keys = new Map<string, number>();
     for (const name of sorted) {
+      const pending = traversalBudget?.suspendIfDue();
+      if (pending) await pending;
       try {
         const stat = await ctx.fs.lstat(resolve(name));
         keys.set(
@@ -590,6 +600,8 @@ async function listPath(
           }),
         );
         entryStats.push(...batchResults);
+        const pending = traversalBudget.suspendIfDue(true);
+        if (pending) await pending;
       }
 
       // Sort to maintain original order (entries were already sorted)
@@ -626,6 +638,8 @@ async function listPath(
           }),
         );
         classified.push(...batchResults);
+        const pending = traversalBudget.suspendIfDue(true);
+        if (pending) await pending;
       }
 
       appendLsLines(stdout, classified);
@@ -668,6 +682,8 @@ async function listPath(
             }),
           );
           dirEntries.push(...results.filter((r) => r.isDirectory));
+          const pending = traversalBudget.suspendIfDue(true);
+          if (pending) await pending;
         }
       }
 
@@ -697,6 +713,8 @@ async function listPath(
       const subResults: { name: string; result: ExecResult }[] = [];
 
       for (const dir of dirEntries) {
+        const pending = traversalBudget.suspendIfDue(true);
+        if (pending) await pending;
         const subPath = path === "." ? `./${dir.name}` : `${path}/${dir.name}`;
         const result = await listPath(
           subPath,

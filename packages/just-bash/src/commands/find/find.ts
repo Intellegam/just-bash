@@ -385,6 +385,14 @@ export const findCommand: RuntimeCommand = {
         item: WorkItem,
       ): Promise<ProcessedNode | null> {
         const { path: currentPath, depth, typeInfo } = item;
+        // Inline in the node's own continuation: an async helper would let
+        // every node of the batch re-check before any of them does its work.
+        for (
+          let p = traversalBudget.suspendIfDue(true);
+          p;
+          p = traversalBudget.suspendIfDue(true)
+        )
+          await p;
         traversalBudget.visit(depth);
         traceCounters.nodeCount++;
 
@@ -770,6 +778,8 @@ export const findCommand: RuntimeCommand = {
             ];
             while (stack.length > 0) {
               traversalBudget.checkpoint();
+              const pending = traversalBudget.suspendIfDue();
+              if (pending) await pending;
               const current = stack.pop();
               if (!current) break;
               const entry = discovered[current.index];
@@ -829,6 +839,8 @@ export const findCommand: RuntimeCommand = {
             traceCounters.batchTime += Date.now() - batchStart;
 
             for (const result of processed) {
+              const pending = traversalBudget.suspendIfDue();
+              if (pending) await pending;
               if (!result) continue;
               const { node, orderIndex } = result;
 
@@ -853,6 +865,8 @@ export const findCommand: RuntimeCommand = {
           const collectionStack = [0];
           while (collectionStack.length > 0) {
             traversalBudget.checkpoint();
+            const pending = traversalBudget.suspendIfDue();
+            if (pending) await pending;
             const orderIndex = collectionStack.pop();
             if (orderIndex === undefined) break;
             const nodeResult = nodeResults.get(orderIndex);
@@ -898,6 +912,8 @@ export const findCommand: RuntimeCommand = {
     // was reached. All other effects retain entry and expression order.
     const batchExecPaths = new Map<FindAction, string[]>();
     for (const effect of effects) {
+      const pending = traversalBudget.suspendIfDue();
+      if (pending) await pending;
       const { action, path: file } = effect;
       switch (action.type) {
         case "diagnostic":

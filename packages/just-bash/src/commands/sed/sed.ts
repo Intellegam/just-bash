@@ -1,5 +1,8 @@
 import { decodeBytesToUtf8 } from "../../encoding.js";
-import { createCommandCheckpoint } from "../../execution-scope.js";
+import {
+  createCommandCheckpoint,
+  createSuspendableCheckpoint,
+} from "../../execution-scope.js";
 import { sanitizeErrorMessage } from "../../fs/sanitize-error.js";
 import {
   ExecutionAbortedError,
@@ -83,6 +86,7 @@ interface ProcessContentOptions {
   coverage?: FeatureCoverageWriter;
   requireDefenseContext?: boolean;
   checkpoint?: () => void;
+  suspend?: () => Promise<void> | undefined;
 }
 
 async function processContent(
@@ -99,6 +103,7 @@ async function processContent(
     coverage,
     requireDefenseContext,
     checkpoint,
+    suspend,
   } = options;
   assertDefenseContext(requireDefenseContext, "sed", "processing entry");
   const withDefenseContext = <T>(
@@ -177,6 +182,8 @@ async function processContent(
     // Reset lines consumed counter for this cycle
     state.linesConsumedInCycle = 0;
     do {
+      const pending = suspend?.();
+      if (pending) await withDefenseContext("park", () => pending);
       checkpoint?.();
       cycleIterations++;
       if (cycleIterations > maxCycleIterations) {
@@ -377,6 +384,7 @@ export const sedCommand: RuntimeCommand = {
       return showHelp(sedHelp);
     }
     const checkpoint = createCommandCheckpoint(ctx.executionScope, "sed");
+    const suspend = createSuspendableCheckpoint(ctx.executionScope, "sed");
 
     const scripts: string[] = [];
     const scriptFiles: string[] = [];
@@ -532,6 +540,7 @@ export const sedCommand: RuntimeCommand = {
               coverage: ctx.coverage,
               requireDefenseContext: ctx.requireDefenseContext,
               checkpoint,
+              suspend,
             }),
           );
           if (result.errorMessage) {
@@ -585,6 +594,7 @@ export const sedCommand: RuntimeCommand = {
             coverage: ctx.coverage,
             requireDefenseContext: ctx.requireDefenseContext,
             checkpoint,
+            suspend,
           }),
         );
         // sed emits text; the pipeline handles encoding.
@@ -672,6 +682,7 @@ export const sedCommand: RuntimeCommand = {
           coverage: ctx.coverage,
           requireDefenseContext: ctx.requireDefenseContext,
           checkpoint,
+          suspend,
         }),
       );
       return {

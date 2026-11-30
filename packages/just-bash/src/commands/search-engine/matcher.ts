@@ -103,6 +103,10 @@ export interface SearchResult {
  * - Only matching (-o)
  * - Context lines (-A, -B, -C)
  * - Max count (-m)
+ *
+ * Keep it synchronous. grep and rg pass one regex to the scans of many files,
+ * so a park on the host event loop inside a scan would let another file's
+ * scan move its lastIndex; callers park between scans instead.
  */
 export function searchContent(
   content: string,

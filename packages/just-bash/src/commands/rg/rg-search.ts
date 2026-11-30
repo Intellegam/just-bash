@@ -13,6 +13,7 @@ import {
 } from "../../encoding.js";
 import {
   createCommandCheckpoint,
+  createSuspendableCheckpoint,
   type ResourceLease,
 } from "../../execution-scope.js";
 import { rethrowFatalExecutionError } from "../../fatal-execution-error.js";
@@ -38,6 +39,12 @@ import type { RgOptions } from "./rg-options.js";
 /** rg matches through grep's search engine, whose deadline reports as grep. */
 function createMatcherCheckpoint(ctx: RuntimeCommandContext): () => void {
   return createCommandCheckpoint(ctx.executionScope, "grep");
+}
+
+function createMatcherSuspend(
+  ctx: RuntimeCommandContext,
+): (force?: boolean) => Promise<void> | undefined {
+  return createSuspendableCheckpoint(ctx.executionScope, "grep");
 }
 
 function isGzip(data: Uint8Array): boolean {
@@ -608,6 +615,8 @@ async function walkDirectory(
 
     for (const entry of entries) {
       budget.checkpoint();
+      const pending = budget.suspendIfDue();
+      if (pending) await pending;
       const name = entry.name;
 
       // Skip common ignored directories (VCS, node_modules, etc.)
@@ -1134,6 +1143,7 @@ async function searchFiles(
 ): Promise<ExecResult> {
   const matcherCheckpoint = createMatcherCheckpoint(ctx);
   const jsonCheckpoint = createCommandCheckpoint(ctx.executionScope, "rg");
+  const suspend = createMatcherSuspend(ctx);
   let stdout = "";
   let anyMatch = false;
   const errors = new BoundedStringBuilder(
@@ -1182,6 +1192,9 @@ async function searchFiles(
             ? file
             : "";
         try {
+          // Inline in the scan's own continuation: an async helper would let
+          // every file of the batch re-check before any of them scans.
+          for (let p = suspend(true); p; p = suspend(true)) await p;
           const result = searchContent(content, regex, {
             invertMatch: options.invertMatch,
             showLineNumbers: effectiveLineNumbers,
@@ -1331,6 +1344,8 @@ async function searchFiles(
       }
       (res as { lease?: ResourceLease }).lease?.release();
     }
+    const pending = suspend(true);
+    if (pending) await pending;
   }
 
   // Finalize JSON output
