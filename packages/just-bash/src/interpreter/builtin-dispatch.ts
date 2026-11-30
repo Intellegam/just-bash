@@ -18,7 +18,7 @@ import {
   DefenseInDepthBox,
   SecurityViolationError,
 } from "../security/defense-in-depth-box.js";
-import { _Proxy } from "../security/trusted-globals.js";
+import { _Proxy, _performanceNow } from "../security/trusted-globals.js";
 import { _clearFiniteTimeout, _setTimeoutIfFinite } from "../timers.js";
 import type {
   ExecResult,
@@ -355,6 +355,34 @@ function createRevocableCommandContext(
   };
 }
 
+/**
+ * A view of the scope for one built-in command invocation that remembers the
+ * park this invocation last took, so dispatch can tell whether this command,
+ * rather than a sibling sharing the scope, is parked.
+ */
+function trackInvocationParks(scope: ExecutionScope): {
+  scope: ExecutionScope;
+  isParked: () => boolean;
+} {
+  let lastPark: Promise<void> | undefined;
+  const yieldIfDue = (): Promise<void> | undefined => {
+    const park = scope.yieldIfDue();
+    if (park) lastPark = park;
+    return park;
+  };
+  const view = new _Proxy(scope, {
+    get(target, property, receiver) {
+      if (property === "yieldIfDue") return yieldIfDue;
+      // @banned-pattern-ignore: a transparent view of a fixed host object; only yieldIfDue differs
+      return Reflect.get(target, property, receiver);
+    },
+  });
+  return {
+    scope: view,
+    isParked: () => lastPark !== undefined && scope.isParkedOn(lastPark),
+  };
+}
+
 async function runWithExecutionDeadline(
   run: () => Promise<ExecResult>,
   context: RuntimeCommandContext,
@@ -363,7 +391,7 @@ async function runWithExecutionDeadline(
   rawScope: ExecutionScope,
   rawSignal: AbortSignal | undefined,
   awaitSettlementAfterCancel: boolean,
-  letParkedCommandSettle: boolean,
+  isParked: (() => boolean) | undefined,
 ): Promise<ExecResult> {
   const revoke = contexts.revoke;
   const remainingMs =
@@ -373,6 +401,9 @@ async function runWithExecutionDeadline(
   let parkedTimer: ReturnType<typeof _setTimeoutIfFinite>;
   let abortListener: (() => void) | undefined;
   let graceTimer: ReturnType<typeof _setTimeoutIfFinite>;
+  let cancelled: "abort" | "deadline" | undefined;
+  let deferred = false;
+  let graceEndsAt = 0;
 
   const commandPromise = Promise.resolve().then(run);
   const settled = commandPromise.then(
@@ -385,19 +416,21 @@ async function runWithExecutionDeadline(
         revoke();
         resolve({ kind });
       };
-      // A command parked on the host loop (ExecutionScope.yieldIfDue) resumes
-      // before it is revoked, so it reports the cancellation from its own site
-      // and releases what it holds; one that has not settled by graceMs is
+      // A command parked in its own yieldIfDue call resumes before it is
+      // revoked, so it reports the cancellation from its own site and
+      // releases what it holds; one that has not settled by graceMs is
       // revoked as any other.
       const cancel = (kind: "abort" | "deadline") => {
-        if (!letParkedCommandSettle || !rawScope.parked) {
+        if (cancelled !== undefined) return;
+        cancelled = kind;
+        graceEndsAt = _performanceNow() + graceMs;
+        if (!isParked?.()) {
           finish(kind);
           return;
         }
+        deferred = true;
         if (kind === "abort") contexts.cancel();
-        if (parkedTimer === undefined) {
-          parkedTimer = _setTimeoutIfFinite(() => finish(kind), graceMs);
-        }
+        parkedTimer = _setTimeoutIfFinite(() => finish(kind), graceMs);
       };
       const finishAbort = () => cancel("abort");
       abortListener = finishAbort;
@@ -412,19 +445,33 @@ async function runWithExecutionDeadline(
 
   try {
     const outcome = await Promise.race([settled, aborted]);
-    if (outcome.kind === "result") return outcome.result;
-    if (outcome.kind === "error") throw outcome.error;
+    if (outcome.kind === "result" && !deferred) return outcome.result;
+    // A command allowed to settle after a cancellation counts as cancelled
+    // unless it reported the deadline or abort itself.
+    if (
+      outcome.kind === "error" &&
+      (!deferred || outcome.error instanceof ExecutionAbortedError)
+    ) {
+      throw outcome.error;
+    }
 
     // Revoke shell-visible capabilities as soon as cancellation wins. The
-    // grace period is only for the extension promise to settle; it must not
-    // be an extra window for filesystem, descriptor, or budget mutation.
+    // grace period, counted from the cancellation, is only for the extension
+    // promise to settle; it must not be an extra window for filesystem,
+    // descriptor, or budget mutation.
     revoke();
-    let acknowledged = await Promise.race([
-      settled.then(() => true),
-      new Promise<false>((resolve) => {
-        graceTimer = _setTimeoutIfFinite(() => resolve(false), graceMs);
-      }),
-    ]);
+    let acknowledged =
+      outcome.kind === "result" ||
+      outcome.kind === "error" ||
+      (await Promise.race([
+        settled.then(() => true),
+        new Promise<false>((resolve) => {
+          graceTimer = _setTimeoutIfFinite(
+            () => resolve(false),
+            Math.max(0, graceEndsAt - _performanceNow()),
+          );
+        }),
+      ]));
     if (!acknowledged && awaitSettlementAfterCancel) {
       // js-exec aborts its run on this cancellation, and run frees the worker
       // only once the worker has terminated (Bun: at most 100 ms). js-exec
@@ -434,7 +481,7 @@ async function runWithExecutionDeadline(
       acknowledged = true;
     }
     const error =
-      outcome.kind === "deadline"
+      cancelled === "deadline"
         ? new ExecutionAbortedError(
             "",
             `bash: ${commandName} exceeded its execution deadline\n`,
@@ -909,6 +956,11 @@ export async function executeExternalCommand(
   // Give extensions one stable, revocable descriptor capability even when
   // this invocation has not created any extra descriptors yet.
   ctx.state.fileDescriptors ??= new Map();
+  const parkTracker = cmd.internalIsExtension
+    ? undefined
+    : trackInvocationParks(ctx.executionScope);
+  const invocationScope =
+    parkTracker?.scope ?? createCommandExecutionBudget(ctx.executionScope);
   const cmdCtx: RuntimeCommandContext = {
     fs: ctx.fs,
     fsIdentity: getFileSystemIdentity(ctx.fs),
@@ -970,9 +1022,7 @@ export async function executeExternalCommand(
     stdinProvided: commandStdinProvided,
     stdinUnavailable,
     limits: ctx.limits,
-    executionScope: cmd.internalIsExtension
-      ? createCommandExecutionBudget(ctx.executionScope)
-      : ctx.executionScope,
+    executionScope: invocationScope,
     exec: (script, options) => ctx.execFn(script, options, false),
     execWithInheritedStdin: (script, options) =>
       ctx.execFn(
@@ -1064,7 +1114,7 @@ export async function executeExternalCommand(
         ctx.state.signal,
         (cmd as RuntimeCommand).internalHoldsWorkerAfterCancel === true &&
           ctx.invokeTool !== undefined,
-        !cmd.internalIsExtension,
+        parkTracker?.isParked,
       );
 
     const commandResult = cmd.trusted

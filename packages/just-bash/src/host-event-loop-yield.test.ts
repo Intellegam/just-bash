@@ -103,8 +103,10 @@ describe("host event loop during long commands", () => {
       "rg over a thousand files",
       SEARCH_TREE,
       `rg -c '${BACKTRACKING_PATTERN}' /data`,
-      // rg matches through grep's search engine, whose deadline reports as grep.
-      "grep",
+      // rg matches through grep's search engine, whose deadline reports as
+      // grep; a deadline that lands while rg reads a batch is reported by the
+      // shared input budget it charges each read to.
+      "(grep|execution)",
     ],
     [
       "an awk loop over input records",
@@ -125,11 +127,12 @@ describe("host event loop during long commands", () => {
 
       const seen = await observeHostLoop(() => bash.exec(script));
 
-      expect(seen.result).toMatchObject({
-        stdout: "",
-        stderr: `bash: ${site} exceeded execution deadline (${DEADLINE_MS}ms)\n`,
-        exitCode: 124,
-      });
+      expect(seen.result).toMatchObject({ stdout: "", exitCode: 124 });
+      expect(seen.result.stderr).toMatch(
+        new RegExp(
+          `^bash: ${site} exceeded execution deadline \\(${DEADLINE_MS}ms\\)\\n$`,
+        ),
+      );
       expect(seen.timerFiredWhilePending).toBe(true);
       expect(seen.maxGapMs).toBeLessThan(MAX_GAP_MS);
     },

@@ -1164,7 +1164,7 @@ async function searchFiles(
   outer: for (let i = 0; i < files.length; i += BATCH_SIZE) {
     const batch = files.slice(i, i + BATCH_SIZE);
 
-    const results = await Promise.all(
+    const settledResults = await Promise.allSettled(
       batch.map(async (file) => {
         const filePath = ctx.fs.resolvePath(ctx.cwd, file);
         const fileData = await readFileContent(
@@ -1236,6 +1236,21 @@ async function searchFiles(
           throw error;
         }
       }),
+    );
+    const failed = settledResults.find(
+      (settled) => settled.status === "rejected",
+    );
+    if (failed) {
+      // Files that finished before another failed may hold leases for --json.
+      for (const settled of settledResults) {
+        if (settled.status === "fulfilled") {
+          (settled.value as { lease?: ResourceLease } | null)?.lease?.release();
+        }
+      }
+      throw failed.reason;
+    }
+    const results = settledResults.flatMap((settled) =>
+      settled.status === "fulfilled" ? [settled.value] : [],
     );
 
     for (const res of results) {

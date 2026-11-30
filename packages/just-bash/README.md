@@ -67,10 +67,11 @@ never execute guest-provided JavaScript.
 Every invocation is bound by `maxExecutionTimeMs`. On cancellation, just-bash
 revokes the command context immediately; `maxExtensionCleanupTimeMs` only
 bounds how long it waits for the now-authority-free command promise to settle.
-The exception is a built-in command parked on the host event loop, as long
-work periodically does: it resumes first and has up to
-`maxExtensionCleanupTimeMs` to report the cancellation and release what it
-holds before its context is revoked.
+The exception is a built-in command that is itself parked on the host event
+loop, as long work periodically does: it resumes first and keeps its context
+to report the cancellation and release what it holds. Either way, just-bash
+waits at most `maxExtensionCleanupTimeMs` after the cancellation, and a
+command that returns normally in that time is still reported as cancelled.
 A command that is still resolving, such as one whose module is loading, is
 never started and reports cancellation immediately instead.
 A late continuation cannot use `ctx.fs`, `ctx.env`, `ctx.exec`, or other context

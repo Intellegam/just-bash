@@ -414,9 +414,9 @@ export class ExecutionScope {
     return this.pendingYield;
   }
 
-  /** True while a yieldIfDue park has not yet resumed. */
-  get parked(): boolean {
-    return this.pendingYield !== undefined;
+  /** True while `park`, returned by yieldIfDue, has not yet resumed. */
+  isParkedOn(park: Promise<void>): boolean {
+    return park === this.pendingYield;
   }
 
   remainingTimeMs(): number {
