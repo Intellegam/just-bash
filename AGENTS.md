@@ -35,7 +35,7 @@ CLI usage and the interactive shell are documented in [packages/just-bash/README
 
 ## Intellegam fork
 
-This repository is Intellegam's fork. The `intellegam` branch is upstream tag `just-bash@3.6.1` plus one commit per change, each with its tests and an `Upstream:` trailer naming the upstream PR or issue (or `none`). The `chore(release)` version commit comes last. Most other branches came with the fork.
+This repository is Intellegam's fork. The `intellegam` branch is upstream tag `just-bash@3.6.1` plus one commit per change, each with its tests and an `Upstream:` trailer naming the upstream PR or issue (or `none`). Each release ends with its `chore(release)` version commit, which its tag marks. Most other branches came with the fork.
 
 - **Change:** branch off `intellegam`. Run `pnpm lint` in the root and `pnpm validate` in `packages/just-bash` (Node 22.18 or newer; pnpm as pinned in `packageManager`); run validate twice for timing-sensitive changes. `defense-in-depth-exploit-regression.test.ts` occasionally fails on unchanged code.
 - **Upstream release:** rebase onto its tag and drop each commit whose fix it contains.
