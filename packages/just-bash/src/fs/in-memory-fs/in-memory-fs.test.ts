@@ -312,6 +312,70 @@ describe("InMemoryFs readdirWithFileTypes", () => {
 });
 
 describe("InMemoryFs lazy files", () => {
+  function pendingFile() {
+    let resolve!: (value: string) => void;
+    const pending = new Promise<string>((done) => {
+      resolve = done;
+    });
+    const provider = vi.fn(() => pending);
+    const fs = new InMemoryFs({ "/a": provider }, { maxTotalBytes: 4 });
+    return { fs, resolve, provider };
+  }
+
+  it("keeps a newer write during a pending read", async () => {
+    const { fs, resolve } = pendingFile();
+    const read = fs.readFile("/a");
+    await fs.writeFile("/a", "new");
+    resolve("old");
+
+    expect(await read).toBe("new");
+    expect(await fs.readFile("/a")).toBe("new");
+  });
+
+  it("does not restore a file removed during a pending read", async () => {
+    const { fs, resolve } = pendingFile();
+    const read = fs.readFile("/a");
+    await fs.rm("/a");
+    resolve("old");
+
+    await expect(read).rejects.toThrow("ENOENT");
+    expect(await fs.exists("/a")).toBe(false);
+  });
+
+  it("appends to a newer write and ignores oversized stale bytes", async () => {
+    const { fs, resolve } = pendingFile();
+    const append = fs.appendFile("/a", "!");
+    await fs.writeFile("/a", "new");
+    resolve("oversized");
+
+    await append;
+    expect(await fs.readFile("/a")).toBe("new!");
+    await expect(fs.writeFile("/b", "x")).rejects.toThrow("ENOSPC");
+  });
+
+  it("loads a replacement lazy file only once", async () => {
+    const { fs, resolve } = pendingFile();
+    const read = fs.readFile("/a");
+    const replacement = vi.fn(() => "new");
+    fs.writeFileLazy("/a", replacement);
+    resolve("old");
+
+    expect(await read).toBe("new");
+    expect(await fs.readFile("/a")).toBe("new");
+    expect(replacement).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves a directory replacing a pending file", async () => {
+    const { fs, resolve } = pendingFile();
+    const read = fs.readFile("/a");
+    await fs.rm("/a");
+    await fs.mkdir("/a");
+    resolve("old");
+
+    await expect(read).rejects.toThrow("EISDIR");
+    expect((await fs.stat("/a")).isDirectory).toBe(true);
+  });
+
   it("should read lazy file content", async () => {
     const fs = new InMemoryFs({
       "/lazy.txt": () => "lazy content",
@@ -450,13 +514,12 @@ describe("InMemoryFs lazy files", () => {
   });
 
   it("should call async lazy provider only once", async () => {
-    const provider = vi.fn(async () => "once");
-    const fs = new InMemoryFs({
-      "/async.txt": provider,
-    });
+    const { fs, resolve, provider } = pendingFile();
+    const read = fs.readFile("/a");
+    resolve("once");
 
-    await fs.readFile("/async.txt");
-    await fs.readFile("/async.txt");
+    expect(await read).toBe("once");
+    expect(await fs.readFile("/a")).toBe("once");
     expect(provider).toHaveBeenCalledTimes(1);
   });
 });
