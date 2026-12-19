@@ -298,17 +298,26 @@ export class InMemoryFs implements IFileSystem {
 
   /**
    * Materialize a lazy file entry, replacing it with a concrete FileEntry.
-   * Returns the materialized FileEntry.
+   * Callers must look up the path again after awaiting this method.
    */
   private async materializeLazy(
     path: string,
     entry: LazyFileEntry,
-  ): Promise<FileEntry> {
+  ): Promise<void> {
     // Providers are host-supplied code; without the trusted scope, real
     // async I/O would trip the sandbox blocked-globals traps.
-    const content = await DefenseInDepthBox.runTrustedAsync(async () =>
-      entry.lazy(),
-    );
+    let content: string | Uint8Array;
+    try {
+      content = await DefenseInDepthBox.runTrustedAsync(async () =>
+        entry.lazy(),
+      );
+    } catch (err) {
+      if (this.data.get(path) !== entry) return;
+      throw err;
+    }
+    // A write, removal, or another load may have won while the provider ran.
+    if (this.data.get(path) !== entry) return;
+
     const buffer =
       typeof content === "string" ? textEncoder.encode(content) : content;
     const materialized: FileEntry = {
@@ -319,7 +328,6 @@ export class InMemoryFs implements IFileSystem {
     };
     this.assertCanAllocate(path, buffer.byteLength);
     this.setEntry(path, materialized);
-    return materialized;
   }
 
   // Async public API
@@ -354,10 +362,8 @@ export class InMemoryFs implements IFileSystem {
 
     // Materialize lazy files on first read
     if ("lazy" in entry) {
-      const materialized = await this.materializeLazy(resolvedPath, entry);
-      return materialized.content instanceof Uint8Array
-        ? materialized.content
-        : textEncoder.encode(materialized.content);
+      await this.materializeLazy(resolvedPath, entry);
+      return this.readFileBuffer(path);
     }
 
     // Return content as Uint8Array
@@ -383,7 +389,15 @@ export class InMemoryFs implements IFileSystem {
   ): Promise<void> {
     validatePath(path, "append");
     const normalized = normalizePath(path);
-    const existing = this.data.get(normalized);
+    let existing = this.data.get(normalized);
+    while (existing?.type === "file" && "lazy" in existing) {
+      await this.materializeLazy(normalized, existing);
+      existing = this.data.get(normalized);
+      // A pending append must not recreate a removed file or overwrite a symlink.
+      if (!existing || existing.type === "symlink") {
+        throw new Error(`ENOENT: no such file or directory, open '${path}'`);
+      }
+    }
 
     if (existing && existing.type === "directory") {
       throw new Error(
@@ -395,19 +409,11 @@ export class InMemoryFs implements IFileSystem {
     const newByteLength = this.contentByteLength(content, encoding);
 
     if (existing?.type === "file") {
-      // Materialize lazy files before appending
-      let materialized = existing;
-      if ("lazy" in materialized) {
-        materialized = await this.materializeLazy(normalized, materialized);
-      }
-
       // Get existing content as buffer
       const existingBuffer =
-        "content" in materialized && materialized.content instanceof Uint8Array
-          ? materialized.content
-          : textEncoder.encode(
-              "content" in materialized ? (materialized.content as string) : "",
-            );
+        existing.content instanceof Uint8Array
+          ? existing.content
+          : textEncoder.encode(existing.content);
 
       this.assertCanAllocate(
         normalized,
@@ -423,7 +429,7 @@ export class InMemoryFs implements IFileSystem {
       this.setEntry(normalized, {
         type: "file",
         content: combined,
-        mode: materialized.mode,
+        mode: existing.mode,
         mtime: new Date(),
       });
     } else {
@@ -448,7 +454,7 @@ export class InMemoryFs implements IFileSystem {
     validatePath(path, "stat");
     // Resolve all symlinks in the path (including intermediate components)
     const resolvedPath = this.resolvePathWithSymlinks(path);
-    let entry = this.data.get(resolvedPath);
+    const entry = this.data.get(resolvedPath);
 
     if (!entry) {
       throw new Error(`ENOENT: no such file or directory, stat '${path}'`);
@@ -456,7 +462,8 @@ export class InMemoryFs implements IFileSystem {
 
     // Materialize lazy files to get accurate size
     if (entry.type === "file" && "lazy" in entry) {
-      entry = await this.materializeLazy(resolvedPath, entry);
+      await this.materializeLazy(resolvedPath, entry);
+      return this.stat(path);
     }
 
     // Calculate size: for files, it's the byte length; for directories, it's 0
@@ -485,7 +492,7 @@ export class InMemoryFs implements IFileSystem {
     validatePath(path, "lstat");
     // Resolve intermediate symlinks but NOT the final component
     const resolvedPath = this.resolveIntermediateSymlinks(path);
-    let entry = this.data.get(resolvedPath);
+    const entry = this.data.get(resolvedPath);
 
     if (!entry) {
       throw new Error(`ENOENT: no such file or directory, lstat '${path}'`);
@@ -505,7 +512,8 @@ export class InMemoryFs implements IFileSystem {
 
     // Materialize lazy files to get accurate size
     if (entry.type === "file" && "lazy" in entry) {
-      entry = await this.materializeLazy(resolvedPath, entry);
+      await this.materializeLazy(resolvedPath, entry);
+      return this.lstat(path);
     }
 
     // Calculate size: for files, it's the byte length; for directories, it's 0
@@ -956,9 +964,9 @@ export class InMemoryFs implements IFileSystem {
     }
 
     // Materialize lazy files before creating a hard link
-    let resolved = entry;
-    if ("lazy" in resolved) {
-      resolved = await this.materializeLazy(existingNorm, resolved);
+    if ("lazy" in entry) {
+      await this.materializeLazy(existingNorm, entry);
+      return this.link(existingPath, newPath);
     }
 
     this.ensureParentDirs(newNorm);
@@ -966,11 +974,11 @@ export class InMemoryFs implements IFileSystem {
     // In a real fs, they'd share the same inode
     const linkedEntry: FileEntry = {
       type: "file",
-      content: (resolved as FileEntry).content,
-      mode: resolved.mode,
-      mtime: resolved.mtime,
+      content: entry.content,
+      mode: entry.mode,
+      mtime: entry.mtime,
     };
-    this.entryIdentities.set(linkedEntry, this.identityFor(resolved));
+    this.entryIdentities.set(linkedEntry, this.identityFor(entry));
     this.setEntry(newNorm, linkedEntry);
   }
 
