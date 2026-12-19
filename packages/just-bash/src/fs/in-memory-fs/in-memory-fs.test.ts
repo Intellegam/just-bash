@@ -334,6 +334,40 @@ describe("InMemoryFs lazy files", () => {
     expect(await fs.readFile("/a")).toBe("new");
   });
 
+  it.each([
+    "stat",
+    "lstat",
+  ] as const)("%s reports the newer size during a pending load", async (operation) => {
+    const { fs, resolve } = pendingFile();
+    const stat = fs[operation]("/a");
+    await fs.writeFile("/a", "new!");
+    resolve("old");
+
+    expect((await stat).size).toBe(4);
+    expect(await fs.readFile("/a")).toBe("new!");
+  });
+
+  it("links the rewritten source during a pending load", async () => {
+    const { fs, resolve } = pendingFile();
+    const link = fs.link("/a", "/b");
+    await fs.writeFile("/a", "new");
+    resolve("old");
+
+    await link;
+    expect(await fs.readFile("/b")).toBe("new");
+  });
+
+  it("rejects a pending append when a symlink replaces the file", async () => {
+    const { fs, resolve } = pendingFile();
+    const append = fs.appendFile("/a", "!");
+    await fs.rm("/a");
+    await fs.symlink("/b", "/a");
+    resolve("old");
+
+    await expect(append).rejects.toThrow("ENOENT");
+    expect(await fs.readlink("/a")).toBe("/b");
+  });
+
   it("reads a newer write when the stale provider rejects", async () => {
     const { fs, reject } = pendingFile();
     const read = fs.readFile("/a");
