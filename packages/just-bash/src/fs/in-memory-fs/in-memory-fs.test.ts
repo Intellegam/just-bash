@@ -314,12 +314,14 @@ describe("InMemoryFs readdirWithFileTypes", () => {
 describe("InMemoryFs lazy files", () => {
   function pendingFile() {
     let resolve!: (value: string) => void;
-    const pending = new Promise<string>((done) => {
+    let reject!: (error: Error) => void;
+    const pending = new Promise<string>((done, fail) => {
       resolve = done;
+      reject = fail;
     });
     const provider = vi.fn(() => pending);
     const fs = new InMemoryFs({ "/a": provider }, { maxTotalBytes: 4 });
-    return { fs, resolve, provider };
+    return { fs, resolve, reject, provider };
   }
 
   it("keeps a newer write during a pending read", async () => {
@@ -330,6 +332,15 @@ describe("InMemoryFs lazy files", () => {
 
     expect(await read).toBe("new");
     expect(await fs.readFile("/a")).toBe("new");
+  });
+
+  it("reads a newer write when the stale provider rejects", async () => {
+    const { fs, reject } = pendingFile();
+    const read = fs.readFile("/a");
+    await fs.writeFile("/a", "new");
+    reject(new Error("stale provider failed"));
+
+    expect(await read).toBe("new");
   });
 
   it("does not restore a file removed during a pending read", async () => {

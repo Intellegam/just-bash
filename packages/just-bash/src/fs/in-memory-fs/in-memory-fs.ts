@@ -306,9 +306,15 @@ export class InMemoryFs implements IFileSystem {
   ): Promise<void> {
     // Providers are host-supplied code; without the trusted scope, real
     // async I/O would trip the sandbox blocked-globals traps.
-    const content = await DefenseInDepthBox.runTrustedAsync(async () =>
-      entry.lazy(),
-    );
+    let content: string | Uint8Array;
+    try {
+      content = await DefenseInDepthBox.runTrustedAsync(async () =>
+        entry.lazy(),
+      );
+    } catch (err) {
+      if (this.data.get(path) !== entry) return;
+      throw err;
+    }
     // A write, removal, or another load may have won while the provider ran.
     if (this.data.get(path) !== entry) return;
 
@@ -387,14 +393,9 @@ export class InMemoryFs implements IFileSystem {
     while (existing?.type === "file" && "lazy" in existing) {
       await this.materializeLazy(normalized, existing);
       existing = this.data.get(normalized);
-      // A pending append must not recreate a removed file.
-      if (!existing) {
+      // A pending append must not recreate a removed file or overwrite a symlink.
+      if (!existing || existing.type === "symlink") {
         throw new Error(`ENOENT: no such file or directory, open '${path}'`);
-      }
-      if (existing.type === "symlink") {
-        throw new Error(
-          `ELOOP: too many symbolic links encountered, open '${path}'`,
-        );
       }
     }
 
