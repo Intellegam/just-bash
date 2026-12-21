@@ -244,7 +244,9 @@ js-exec --strip-types -c "const x: number = 5; console.log(x)"
 
 When `javascript.invokeTool` is set on the Bash constructor, js-exec scripts
 get a global `tools` proxy that routes calls through that callback. The hook
-is `(path, argsJson, abortSignal) => Promise<string>`. Implementations should
+is `(path, argsJson, abortSignal, call) => Promise<string>`. The fourth
+argument includes `call.requestIndex`. Tool calls are synchronous by default.
+Set `javascript.asyncTools: true` for Promise-returning calls. Implementations should
 forward `abortSignal` to cancelable work so tool effects do not outlive a
 timed-out execution. Bring your own tool framework, or
 use the companion package
@@ -260,8 +262,3 @@ and/or `@executor-js/sdk` discovery (GraphQL, OpenAPI, MCP).
 - **Host bridge operations**: 8 MiB per-call payload ceiling, bounded by `maxJsBridgeRequests` (100,000 in the hardened profile and 1,000,000 otherwise)
 - **Engine**: QuickJS (compiled to WebAssembly)
 - **Filesystem settlement**: after a run ends, js-exec waits for every filesystem call and module read it started, so they land before the next command; a call that never settles keeps the lane, and with `invokeTool` also keeps `exec()` pending past the shell deadline, so filesystems must bound their own calls. The shell does not wait for that: when its own deadline (`maxExecutionTimeMs`) ends a script without tools, `exec()` returns after `maxExtensionCleanupTimeMs` and a write still in flight lands later
-- **Pause and resume** (`javascript.pause`):
-  - Output printed before the pause is only in the exit-75 result; the resumed result holds only what the script printed after it, so join the two
-  - Exit 75 alone does not prove a pause (a script can call `process.exit(75)`); a call to `onInterrupted` does
-  - `run` stops waiting for an encode at the deadline or an abort, but committing or rolling back a resume's decode transaction has no time bound of its own: the run keeps its worker and lane until the codec finishes
-  - A resume replays recorded tool results without calling the tools again, so their authorization is not checked again: claim each approval once and keep continuations on the server

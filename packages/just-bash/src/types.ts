@@ -1,4 +1,4 @@
-import type { InvokeTool, JavaScriptPauseConfig } from "./Bash.js";
+import type { InvokeTool } from "./Bash.js";
 import type { ByteString } from "./encoding.js";
 import type { CommandExecutionBudget } from "./execution-scope.js";
 import type { IFileSystem } from "./fs/interface.js";
@@ -294,16 +294,10 @@ export interface RuntimeCommandContext {
   jsExecHost?: JsExecHost;
 }
 
-/**
- * @internal What a Bash instance hands its js-exec alone: a pause carries a
- * codec, a resumable continuation and a callback that no other command may use.
- */
+/** @internal Host options specific to js-exec. */
 export interface JsExecHost {
-  pause?: JavaScriptPauseConfig;
   asyncTools: boolean;
   onWorkerRefused?: () => void;
-  /** A `pause.resume` runs at most once per Bash instance. */
-  resumeUsed: boolean;
 }
 
 /** Legacy standalone context shape used by direct command invocations. */

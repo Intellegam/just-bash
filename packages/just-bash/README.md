@@ -492,18 +492,14 @@ A script with tools keeps one `run` worker free for scripts without them; when
 none is free it exits 1 without running and `javascript.onWorkerRefused` is
 called.
 
-With `javascript.pause` (a `run` continuation codec plus `onInterrupted`),
-`tools.*` return Promises and a tool can call `call.interrupt(payload)`, the
-hook's fourth argument, to pause the script, for example for approval.
-`js-exec` then exits 75 and `onInterrupted` receives the interruptions and a
-continuation. A later `Bash` with `pause.resume` set to that continuation and
-the resolutions runs the script again: recorded results replay, and the paused
-call runs with `call.resume.resolution`. Without `pause`, `interrupt` throws
-inside the script. `javascript.asyncTools: true` gives the Promise-returning
-`tools.*` without pausing: no continuation codec is needed and, while
-`RUN_CONTINUATION_SECRET` is unset, `run` records no replay ledger, so bridge
-replies do not count against its continuation size limit. Exit 75 is an ordinary status, so run a pausable script as a
-single top-level `js-exec`, and tell scripts to `await` tool calls.
+Set `javascript.asyncTools: true` to make `tools.*` return Promises. Use
+`await` to get each result. In both modes the fourth hook argument provides
+`call.requestIndex`, the host request index assigned by `run`. The legacy
+`call.interrupt()` method always throws. Passing `javascript.pause` to
+`Bash` now throws before the script runs.
+
+Leave `RUN_CONTINUATION_SECRET` unset to keep `run` from recording bridge
+replies against its continuation size limit.
 
 The hook is generic — wire any tool framework through it (raw maps, MCP,
 Anthropic tool-use, etc.). For full GraphQL / OpenAPI / MCP discovery via
