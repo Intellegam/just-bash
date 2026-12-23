@@ -50,9 +50,10 @@ describe("OverlayFs", () => {
 
       await overlay.writeFile("/data", "abc");
       await overlay.appendFile("/data", "de");
-      await expect(overlay.appendFile("/data", "f")).rejects.toThrow(
-        "overlay memory byte limit exceeded (5 bytes)",
-      );
+      await expect(overlay.appendFile("/data", "f")).rejects.toMatchObject({
+        code: "ENOSPC",
+        message: "ENOSPC: overlay memory byte limit exceeded (5 bytes)",
+      });
       await expect(overlay.readFile("/data")).resolves.toBe("abcde");
 
       await overlay.rm("/data");

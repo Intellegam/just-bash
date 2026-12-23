@@ -492,6 +492,10 @@ A script with tools keeps one `run` worker free for scripts without them; when
 none is free it exits 1 without running and `javascript.onWorkerRefused` is
 called.
 
+When the runtime itself fails instead of the script (js-exec's worker crashed
+or broke its protocol, or any worker did not exit after cancellation), `Bash`
+calls its `onRuntimeFailure` option. Exit status and stderr do not change.
+
 Set `javascript.asyncTools: true` to make `tools.*` return Promises. Use
 `await` to get each result. In both modes the fourth hook argument provides
 `call.requestIndex`, the host request index assigned by `run`. The legacy

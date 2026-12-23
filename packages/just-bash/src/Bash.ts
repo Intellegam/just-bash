@@ -212,6 +212,13 @@ export interface BashOptions {
    */
   javascript?: boolean | JavaScriptConfig;
   /**
+   * Called, in the trusted host context, when the runtime itself failed rather
+   * than the script: js-exec's worker exited early or broke `run`'s protocol,
+   * or a worker thread did not exit after cancellation. The exit status and
+   * stderr stay as they are without it. Exceptions propagate to `exec()`.
+   */
+  onRuntimeFailure?: () => void;
+  /**
    * Optional list of command names to register.
    * If not provided, all built-in commands are available.
    * Use this to restrict which commands can be executed.
@@ -358,6 +365,7 @@ export class Bash {
   private secureFetch?: SecureFetch;
   private sleepFn?: (ms: number) => Promise<void>;
   private traceFn?: TraceCallback;
+  private onRuntimeFailure?: () => void;
   private logger?: BashLogger;
   private defenseInDepthConfig?: DefenseInDepthConfig | boolean;
   private coverageWriter?: FeatureCoverageWriter;
@@ -422,6 +430,7 @@ export class Bash {
 
     // Store trace callback if provided (for performance profiling)
     this.traceFn = options.trace;
+    this.onRuntimeFailure = options.onRuntimeFailure;
 
     // Store logger if provided
     this.logger = options.logger;
@@ -561,6 +570,7 @@ export class Bash {
       const jsExecHost: JsExecHost = {
         asyncTools: jsConfig.asyncTools === true,
         onWorkerRefused: jsConfig.onWorkerRefused,
+        onRuntimeFailure: options.onRuntimeFailure,
       };
       for (const cmd of createJavaScriptCommands(jsExecHost)) {
         this.registerBundledCommand(cmd);
@@ -682,7 +692,7 @@ export class Bash {
       } catch {
         // The execution error remains the more useful and compatible failure.
       }
-      await executionScope.waitForWorkerExits();
+      await this.waitForWorkerExits(executionScope);
       throw error;
     }
 
@@ -698,7 +708,7 @@ export class Bash {
         exitCode: 126,
       };
     }
-    if (!(await executionScope.waitForWorkerExits())) {
+    if (!(await this.waitForWorkerExits(executionScope))) {
       finalResult = {
         ...finalResult,
         stderr: `${finalResult.stderr}bash: a worker thread did not exit after cancellation\n`,
@@ -706,6 +716,12 @@ export class Bash {
       };
     }
     return commandLine.trim() ? this.logResult(finalResult) : finalResult;
+  }
+
+  private async waitForWorkerExits(scope: ExecutionScope): Promise<boolean> {
+    const exited = await scope.waitForWorkerExits();
+    if (!exited) this.onRuntimeFailure?.();
+    return exited;
   }
 
   private async execInScope(

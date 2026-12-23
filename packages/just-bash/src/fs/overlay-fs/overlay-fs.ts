@@ -152,8 +152,11 @@ export class OverlayFs implements IFileSystem {
       added < 0 ||
       added > this.maxMemoryBytes - this.retainedMemoryBytes + released
     ) {
-      throw new Error(
-        `ENOSPC: overlay memory byte limit exceeded (${this.maxMemoryBytes} bytes)`,
+      throw Object.assign(
+        new Error(
+          `ENOSPC: overlay memory byte limit exceeded (${this.maxMemoryBytes} bytes)`,
+        ),
+        { code: "ENOSPC" },
       );
     }
   }

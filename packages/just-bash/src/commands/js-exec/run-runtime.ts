@@ -755,7 +755,7 @@ async function executeWithRunInner(
   abortSignal: AbortSignal | undefined,
   deadline: WallDeadline,
   deadlineSignal: AbortSignal,
-  handoff: { workerRefused: boolean },
+  handoff: { workerRefused: boolean; runtimeFailed: boolean },
 ): Promise<ExecResult> {
   // run requires its synchronous bridge buffer to fit within the configured
   // memory limit (maxJsMemoryBytes), passes the full limit to QuickJS, and
@@ -1365,6 +1365,10 @@ ${bootstrap}
       );
     } else {
       output.exitCode = 1;
+      // Our `run` patch keeps this code for errors raised on the host, so a
+      // script cannot fake it.
+      handoff.runtimeFailed =
+        !RunError.isInstance(error) || error.code === "RUN_PROTOCOL_ERROR";
       const isGuestError =
         RunError.isInstance(error) &&
         (error.code === "RUN_ERROR" || error.code === "RUN_USER_SOURCE_ERROR");
@@ -1419,7 +1423,7 @@ export async function executeWithRun(
       stdout: "",
     };
   }
-  const handoff = { workerRefused: false };
+  const handoff = { workerRefused: false, runtimeFailed: false };
   const timeoutController = new AbortController();
   // maxJsTimeoutMs bounds guest time only (run's cpuTimeoutMs). The wall
   // deadline, from enqueue, is the shell's remaining time: the shell returns
@@ -1457,6 +1461,10 @@ export async function executeWithRun(
     const onWorkerRefused = ctx.jsExecHost?.onWorkerRefused;
     if (handoff.workerRefused && onWorkerRefused !== undefined) {
       DefenseInDepthBox.runTrusted(() => onWorkerRefused());
+    }
+    const onRuntimeFailure = ctx.jsExecHost?.onRuntimeFailure;
+    if (handoff.runtimeFailed && onRuntimeFailure !== undefined) {
+      DefenseInDepthBox.runTrusted(() => onRuntimeFailure());
     }
     return result;
   } catch (error) {

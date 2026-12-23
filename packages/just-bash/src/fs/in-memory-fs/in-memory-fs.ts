@@ -106,6 +106,15 @@ export class InMemoryFs implements IFileSystem {
     return this.contentReferences.get(content) === 1 ? content.byteLength : 0;
   }
 
+  private quotaError(): Error {
+    return Object.assign(
+      new Error(
+        `ENOSPC: in-memory filesystem byte limit exceeded (${this.maxTotalBytes} bytes)`,
+      ),
+      { code: "ENOSPC" },
+    );
+  }
+
   /**
    * Check a newly allocated, unique file body before creating its buffer.
    * Replacing the final reference to an old body credits those bytes.
@@ -117,9 +126,7 @@ export class InMemoryFs implements IFileSystem {
       prospectiveBytes < 0 ||
       prospectiveBytes > this.maxTotalBytes - this.retainedBytes + releasedBytes
     ) {
-      throw new Error(
-        `ENOSPC: in-memory filesystem byte limit exceeded (${this.maxTotalBytes} bytes)`,
-      );
+      throw this.quotaError();
     }
   }
 
@@ -142,9 +149,7 @@ export class InMemoryFs implements IFileSystem {
           : nextContent.byteLength
         : this.storedByteLength(nextContent);
     if (addedBytes > this.maxTotalBytes - this.retainedBytes + releasedBytes) {
-      throw new Error(
-        `ENOSPC: in-memory filesystem byte limit exceeded (${this.maxTotalBytes} bytes)`,
-      );
+      throw this.quotaError();
     }
 
     if (previousContent instanceof Uint8Array) {

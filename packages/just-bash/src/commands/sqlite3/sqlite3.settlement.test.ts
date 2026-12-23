@@ -117,7 +117,9 @@ describe("sqlite3 worker settlement", () => {
       };
       return worker;
     });
+    const onRuntimeFailure = vi.fn();
     const bash = new Bash({
+      onRuntimeFailure,
       executionLimits: { maxExecutionTimeMs: 400, maxSqliteTimeoutMs: 30_000 },
     });
 
@@ -127,6 +129,7 @@ describe("sqlite3 worker settlement", () => {
 
       expect(result.exitCode).toBe(126);
       expect(result.stderr).toContain("did not exit after cancellation");
+      expect(onRuntimeFailure).toHaveBeenCalledOnce();
       expect(hostNow() - started).toBeLessThan(10_000);
     } finally {
       await Promise.all(realTerminations.map((terminate) => terminate()));

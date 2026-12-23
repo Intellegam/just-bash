@@ -298,6 +298,7 @@ export interface RuntimeCommandContext {
 export interface JsExecHost {
   asyncTools: boolean;
   onWorkerRefused?: () => void;
+  onRuntimeFailure?: () => void;
 }
 
 /** Legacy standalone context shape used by direct command invocations. */

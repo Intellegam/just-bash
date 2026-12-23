@@ -108,7 +108,7 @@ index 0a96f4ef09dc3d50efd7ecb4e07379cad7d15607..e8e5556cc7fa4904744c59c2650b535e
          syncHostFunctions
        });
 diff --git a/dist/runtime/manager.js b/dist/runtime/manager.js
-index 0b9540b26e00d1b32f767933f8c44fd8c16a743b..e3b3d9b1d4ad14ddb9325d2baf642943ed4413c8 100644
+index 0b9540b26e00d1b32f767933f8c44fd8c16a743b..62adff106c88f2b7cc9f8d2bd605d4454a963787 100644
 --- a/dist/runtime/manager.js
 +++ b/dist/runtime/manager.js
 @@ -39,6 +39,7 @@ import { createPromiseWithResolvers } from "../utils/promise-with-resolvers.js";
@@ -153,7 +153,24 @@ index 0b9540b26e00d1b32f767933f8c44fd8c16a743b..e3b3d9b1d4ad14ddb9325d2baf642943
    }
  }
  const getBridgeRequestAccounting = (state) => state !== void 0 && state.bridgeRequestLimits === void 0 ? "admitted" : "attempts";
-@@ -1539,9 +1533,52 @@ function trimIdleWorkers(maxIdleWorkers) {
+@@ -617,9 +611,14 @@ function startWorkerRun({
+             "JavaScript runtime result"
+           );
+         } else if (Buffer.byteLength(JSON.stringify(message.error)) > MAX_SERIALIZED_ERROR_BYTES) {
+-          throw new RunProtocolError(
+-            "JavaScript runtime worker error exceeds the result size limit."
++          // The guest chose the size, so this is no protocol failure.
++          failTerminal(
++            new RunError(
++              "JavaScript runtime worker error exceeds the result size limit.",
++              "RUN_SERIALIZATION_ERROR"
++            )
+           );
++          return;
+         }
+       } catch (error) {
+         failTerminal(
+@@ -1539,9 +1538,52 @@ function trimIdleWorkers(maxIdleWorkers) {
      }
    }
  }
@@ -208,6 +225,19 @@ index 0b9540b26e00d1b32f767933f8c44fd8c16a743b..e3b3d9b1d4ad14ddb9325d2baf642943
    const maxWorkers = getMaxWorkers({
      memoryLimitBytes
    });
+@@ -1564,7 +1606,11 @@ function deserializeResultError(message) {
+       { invocationId: message.invocationId }
+     );
+   }
+-  return deserializeError(message.error);
++  // A guest can set this code on its own error. Only errors raised on the host
++  // prove a protocol failure.
++  return deserializeError(
++    message.error.code === "RUN_PROTOCOL_ERROR" ? { ...message.error, code: "RUN_WORKER_ERROR" } : message.error
++  );
+ }
+ function ledgerEntryBytes(entry) {
+   return Buffer.byteLength(JSON.stringify(entry));
 diff --git a/dist/runtime/max-workers.js b/dist/runtime/max-workers.js
 index cf6262eb4ce42fd77eb5d054dc3472647a762c3a..14f381a2754431d233fb1085056ff09bc6b02abf 100644
 --- a/dist/runtime/max-workers.js

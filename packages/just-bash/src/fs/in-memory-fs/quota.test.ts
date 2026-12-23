@@ -78,6 +78,18 @@ describe("Bash default filesystem quota", () => {
     await expect(bash.fs.writeFile("/extra", "x")).resolves.toBeUndefined();
   });
 
+  it("rejects exec with the ENOSPC code when a redirection exceeds the quota", async () => {
+    const bash = new Bash({
+      files: { "/big": "x".repeat(800) },
+      executionLimits: { maxFileSystemBytes: 1_024 },
+    });
+
+    await expect(bash.exec("cat /big > /copy")).rejects.toMatchObject({
+      code: "ENOSPC",
+      message: "ENOSPC: in-memory filesystem byte limit exceeded (1024 bytes)",
+    });
+  });
+
   it("does not override the policy of an explicitly supplied filesystem", async () => {
     const fs = new InMemoryFs(undefined, { maxTotalBytes: 16_384 });
     const bash = new Bash({
