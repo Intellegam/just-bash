@@ -8,7 +8,6 @@
  * and delegates execution to the Interpreter.
  */
 
-import type { ContinuationCodec, RunResolution } from "run";
 import type { FunctionDefNode } from "./ast/types.js";
 // Eagerly import timers to capture references before defense-in-depth patches them
 import "./timers.js";
@@ -116,45 +115,10 @@ export interface BashLogger {
 
 /** The fourth `invokeTool` argument. */
 export interface InvokeToolCall {
-  /** run's host request index; a call keeps it across a pause and its resume. */
+  /** Host request index assigned by run. */
   requestIndex: number;
-  /** Set when a paused call runs again on resume. */
-  resume?: { interruptionId: string; resolution: unknown };
-  /** Pauses the script at this call; throws when `pause` is not configured. */
+  /** Always throws so callers that require approval fail closed. */
   interrupt(payload: unknown): never;
-}
-
-export interface JavaScriptInterruption {
-  id: string;
-  tool: string;
-  argsJson: string;
-  payload: unknown;
-  requestIndex: number;
-}
-
-/**
- * Makes `tools.*` return Promises so a tool call can pause the script
- * (`call.interrupt(payload)`) and a later Bash resume it. A paused js-exec
- * exits 75; run it as a single top-level command, never inside a compound
- * command. A resume replays recorded filesystem, command, fetch, module and
- * tool results without running them again, so it needs the same files as at
- * the pause.
- */
-export interface JavaScriptPauseConfig {
-  continuationCodec: ContinuationCodec<string>;
-  continuationAudience?: string;
-  /** Serializable binding (tenant, principal) that a resume must match. */
-  continuationContext?: unknown;
-  resume?: { continuation: string; resolutions: RunResolution[] };
-  /**
-   * Receives the interruptions and the continuation after the run released
-   * its lane. `signal` aborts at the shell deadline: stage the continuation
-   * and commit it only once `exec()` returned 75.
-   */
-  onInterrupted(
-    info: { interruptions: JavaScriptInterruption[]; continuation: string },
-    options: { signal: AbortSignal },
-  ): void | Promise<void>;
 }
 
 export type InvokeTool = (
@@ -170,15 +134,14 @@ export interface JavaScriptConfig {
   /**
    * Tool invocation hook. When provided, code running in `js-exec` gets a
    * global `tools` proxy that routes calls through this callback: synchronously
-   * while `run` dispatches the host binding, or as Promises with `pause` or
-   * `asyncTools`.
+   * while `run` dispatches the host binding, or as Promises with `asyncTools`.
    *
    * - `path`: dot-separated tool path (e.g. `"math.add"`). The proxy builds
    *   it from JS property access — `tools.math.add(...)` becomes `"math.add"`.
    * - `argsJson`: JSON-stringified args object, or empty string for no args.
    * - `abortSignal`: aborts when js-exec is canceled or times out. Tool
    *   implementations should forward it to cancelable work.
-   * - `call`: run's request index and `interrupt(payload)`; see `pause`.
+   * - `call`: run's request index and an `interrupt` method that always throws.
    * - return: JSON-stringified result, or empty string for `undefined`.
    * - throw: propagates as a catchable exception inside the sandbox.
    *
@@ -189,13 +152,7 @@ export interface JavaScriptConfig {
    * from inline tools and/or `@executor-js/sdk` discovery.
    */
   invokeTool?: InvokeTool;
-  pause?: JavaScriptPauseConfig;
-  /**
-   * Makes `tools.*` return Promises without `pause`: `run` keeps no
-   * continuation ledger while `RUN_CONTINUATION_SECRET` is unset in the
-   * process environment, and `call.interrupt` throws. `pause` wins when both
-   * are set.
-   */
+  /** Makes `tools.*` return Promises. */
   asyncTools?: boolean;
   /**
    * Called, in the trusted host context, when `run` refused a js-exec run for
@@ -593,14 +550,17 @@ export class Bash {
         ? options.javascript
         : Object.create(null);
 
+    // Never silently run a legacy approval or resume request from the start.
+    if ("pause" in jsConfig && jsConfig.pause !== undefined) {
+      throw new TypeError("javascript.pause is no longer supported");
+    }
+
     // Register javascript commands when JS is enabled or an invokeTool hook
     // is provided (the hook is meaningless without js-exec).
     if (options.javascript || jsConfig.invokeTool) {
       const jsExecHost: JsExecHost = {
-        pause: jsConfig.pause,
         asyncTools: jsConfig.asyncTools === true,
         onWorkerRefused: jsConfig.onWorkerRefused,
-        resumeUsed: false,
       };
       for (const cmd of createJavaScriptCommands(jsExecHost)) {
         this.registerBundledCommand(cmd);
