@@ -111,6 +111,28 @@ describe("js-exec worker reserve", { timeout: 20_000 }, () => {
     expect(await holder).toMatchObject({ exitCode: 0, stdout: "true\n" });
   });
 
+  it("rejects exec() with an exception of onWorkerRefused", async () => {
+    const tools = heldTools();
+    const holder = codeMode(tools.invokeTool).bash.exec(HELD);
+    await tools.firstArrival;
+    const error = new Error("host callback failed");
+    const refused = await new Bash({
+      javascript: {
+        invokeTool: tools.invokeTool,
+        onWorkerRefused: () => {
+          throw error;
+        },
+      },
+      executionLimits: LANES,
+    })
+      .exec(HELD)
+      .catch((thrown: unknown) => thrown);
+    tools.release();
+    await holder;
+
+    expect(refused).toBe(error);
+  });
+
   it("keeps a worker free while a timed-out tool-using script's worker exits", async () => {
     const restore = slowWorkerExit(WORKER_EXIT_MS);
     const tools = heldTools();
