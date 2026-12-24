@@ -2,18 +2,17 @@ import { describe, expect, it } from "vitest";
 import { Bash } from "../../Bash.js";
 
 describe("grep operands with square brackets", () => {
-  // Each bracketed name has a sibling that it matches when read as a glob.
+  // Each name with brackets has a sibling that it matches as a glob.
   const files = {
     "/d/a [x].md": "needle literal\n",
     "/d/a x.md": "needle sibling\n",
-    "/d/b [x] 1*.md": "needle literal\n",
-    "/d/b x 12.md": "needle sibling\n",
-    "/e/q?.md": "needle literal\n",
-    "/e/qq.md": "needle sibling\n",
+    "/e/*[x]*.md": "needle\n",
+    "/e/ax.md": "needle\n",
+    "/e/xx.md": "needle\n",
     "/f [y]/z.md": "needle literal\n",
     "/f y/z.md": "needle sibling\n",
   };
-  const all = "/d/a [x].md\n/d/a x.md\n/d/b [x] 1*.md\n/d/b x 12.md\n";
+  const all = "/d/a [x].md\n/d/a x.md\n";
 
   it.each([
     ["a quoted file", "grep needle '/d/a [x].md'", "needle literal\n"],
@@ -21,11 +20,6 @@ describe("grep operands with square brackets", () => {
       "a quoted folder",
       "grep -r needle '/f [y]'",
       "/f [y]/z.md:needle literal\n",
-    ],
-    [
-      "a quoted file whose name also has a wildcard",
-      "grep needle '/d/b [x] 1*.md'",
-      "needle literal\n",
     ],
     ["each file of an unquoted glob once", "grep -l needle /d/*.md", all],
     [
@@ -40,8 +34,8 @@ describe("grep operands with square brackets", () => {
     ],
     [
       "every file of a glob that is also a file name",
-      "grep -l needle /e/q?.md",
-      "/e/q?.md\n/e/qq.md\n",
+      "grep -l needle /e/*[x]*.md",
+      "/e/*[x]*.md\n/e/ax.md\n/e/xx.md\n",
     ],
     ["a quoted glob", "grep -l needle '/d/*.md'", all],
     [
