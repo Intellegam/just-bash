@@ -8,6 +8,8 @@ describe("grep operands with square brackets", () => {
     "/d/a x.md": "needle sibling\n",
     "/d/b [x] 1*.md": "needle literal\n",
     "/d/b x 12.md": "needle sibling\n",
+    "/e/q?.md": "needle literal\n",
+    "/e/qq.md": "needle sibling\n",
     "/f [y]/z.md": "needle literal\n",
     "/f y/z.md": "needle sibling\n",
   };
@@ -35,6 +37,11 @@ describe("grep operands with square brackets", () => {
       "an unquoted bracket glob",
       "grep -h needle /d/a\\ [x].md",
       "needle sibling\n",
+    ],
+    [
+      "every file of a glob that is also a file name",
+      "grep -l needle /e/q?.md",
+      "/e/q?.md\n/e/qq.md\n",
     ],
     ["a quoted glob", "grep -l needle '/d/*.md'", all],
     [
