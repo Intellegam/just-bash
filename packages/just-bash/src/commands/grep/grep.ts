@@ -597,8 +597,16 @@ export const grepCommand: RuntimeCommand = {
         continue;
       }
       hasFileTarget = true;
-      // Check if this is a glob pattern
-      if (file.includes("*") || file.includes("?") || file.includes("[")) {
+      // The shell already expanded unquoted globs; expanding `*` and `?` here is
+      // a leniency for quoted ones. Brackets alone are literal, because
+      // `a [x].md` does not match itself: grep would skip it or search `a x.md`.
+      // With a wildcard as well, an existing file of that exact name wins.
+      let isGlob = file.includes("*") || file.includes("?");
+      if (isGlob && file.includes("[")) {
+        useTraversalOperation(traversalBudget);
+        isGlob = !(await ctx.fs.exists(ctx.fs.resolvePath(ctx.cwd, file)));
+      }
+      if (isGlob) {
         const expanded = await expandGlobPatternWithTypes(
           file,
           ctx,
@@ -620,7 +628,10 @@ export const grepCommand: RuntimeCommand = {
         } else {
           appendFiles(expanded);
         }
-      } else if (recursive) {
+      } else if (
+        recursive &&
+        (await ctx.fs.exists(ctx.fs.resolvePath(ctx.cwd, file)))
+      ) {
         const expanded = await expandRecursiveWithTypes(
           file,
           ctx,
