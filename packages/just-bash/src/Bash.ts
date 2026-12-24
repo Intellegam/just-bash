@@ -158,8 +158,8 @@ export interface JavaScriptConfig {
    * Called, in the trusted host context, when `run` refused a js-exec run for
    * want of a free worker; no guest code ran and js-exec exits 1. With
    * `invokeTool` set, js-exec keeps one worker free for scripts without tools,
-   * so a tool-using script can be refused while others still run.
-   * Exceptions propagate to `exec()`.
+   * so a tool-using script can be refused while others still run. Runs once
+   * the script has settled; exceptions propagate to `exec()`.
    */
   onWorkerRefused?: () => void;
 }
@@ -215,7 +215,8 @@ export interface BashOptions {
    * Called, in the trusted host context, when the runtime itself failed rather
    * than the script: js-exec's worker exited early or broke `run`'s protocol,
    * or a worker thread did not exit after cancellation. The exit status and
-   * stderr stay as they are without it. Exceptions propagate to `exec()`.
+   * stderr stay as they are without it. Runs once the script has settled;
+   * exceptions propagate to `exec()`.
    */
   onRuntimeFailure?: () => void;
   /**
@@ -692,7 +693,7 @@ export class Bash {
       } catch {
         // The execution error remains the more useful and compatible failure.
       }
-      await this.waitForWorkerExits(executionScope);
+      await this.settleHost(executionScope);
       throw error;
     }
 
@@ -708,7 +709,7 @@ export class Bash {
         exitCode: 126,
       };
     }
-    if (!(await this.waitForWorkerExits(executionScope))) {
+    if (!(await this.settleHost(executionScope))) {
       finalResult = {
         ...finalResult,
         stderr: `${finalResult.stderr}bash: a worker thread did not exit after cancellation\n`,
@@ -718,9 +719,13 @@ export class Bash {
     return commandLine.trim() ? this.logResult(finalResult) : finalResult;
   }
 
-  private async waitForWorkerExits(scope: ExecutionScope): Promise<boolean> {
+  /** Waits for worker exits, then runs the host callbacks the script caused. */
+  private async settleHost(scope: ExecutionScope): Promise<boolean> {
     const exited = await scope.waitForWorkerExits();
-    if (!exited) this.onRuntimeFailure?.();
+    if (!exited && this.onRuntimeFailure) {
+      scope.queueHostCallback(this.onRuntimeFailure);
+    }
+    DefenseInDepthBox.runTrusted(() => scope.runHostCallbacks());
     return exited;
   }
 

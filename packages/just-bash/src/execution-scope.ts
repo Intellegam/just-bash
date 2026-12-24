@@ -65,6 +65,7 @@ export class ExecutionScope {
   private readonly depthByKind = new Map<string, number>();
   private readonly cleanupCallbacks: Cleanup[] = [];
   private readonly workerExits: Promise<void>[] = [];
+  private readonly hostCallbacks: (() => void)[] = [];
   private poisoned: ExecutionLimitError | ExecutionAbortedError | undefined;
   private closed = false;
   private readonly startedAt = Date.now();
@@ -472,6 +473,20 @@ export class ExecutionScope {
       if (!exited) return false;
     }
     return true;
+  }
+
+  /**
+   * @internal Have Bash.exec() call a host callback once the script has
+   * settled. Called inside a command, its exception would become that
+   * command's stderr.
+   */
+  queueHostCallback(callback: () => void): void {
+    this.hostCallbacks.push(callback);
+  }
+
+  /** @internal */
+  runHostCallbacks(): void {
+    for (const callback of this.hostCallbacks.splice(0)) callback();
   }
 
   async close(): Promise<void> {

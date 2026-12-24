@@ -12,6 +12,7 @@ import {
   RunTimeoutError,
 } from "run";
 import { combineAbortSignals } from "../../abort-signals.js";
+import { ExecutionScope } from "../../execution-scope.js";
 import {
   sanitizeErrorMessage,
   sanitizeHostErrorMessage,
@@ -1458,13 +1459,13 @@ export async function executeWithRun(
       combinedAbort.signal,
       ctx.limits.maxJsLanes,
     );
-    const onWorkerRefused = ctx.jsExecHost?.onWorkerRefused;
-    if (handoff.workerRefused && onWorkerRefused !== undefined) {
-      DefenseInDepthBox.runTrusted(() => onWorkerRefused());
-    }
-    const onRuntimeFailure = ctx.jsExecHost?.onRuntimeFailure;
-    if (handoff.runtimeFailed && onRuntimeFailure !== undefined) {
-      DefenseInDepthBox.runTrusted(() => onRuntimeFailure());
+    const hostCallback = handoff.workerRefused
+      ? ctx.jsExecHost?.onWorkerRefused
+      : handoff.runtimeFailed
+        ? ctx.jsExecHost?.onRuntimeFailure
+        : undefined;
+    if (hostCallback && ctx.executionScope instanceof ExecutionScope) {
+      ctx.executionScope.queueHostCallback(hostCallback);
     }
     return result;
   } catch (error) {

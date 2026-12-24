@@ -7,9 +7,11 @@ afterEach(() => {
 });
 
 /** Runs a script whose tool call breaks the worker that is running it. */
-async function execBreakingWorker(breakWorker: (worker: Worker) => void) {
+async function execBreakingWorker(
+  breakWorker: (worker: Worker) => void,
+  onRuntimeFailure = vi.fn(),
+) {
   const postMessage = vi.spyOn(Worker.prototype, "postMessage");
-  const onRuntimeFailure = vi.fn();
   const bash = new Bash({
     onRuntimeFailure,
     javascript: {
@@ -25,6 +27,19 @@ async function execBreakingWorker(breakWorker: (worker: Worker) => void) {
 }
 
 describe("js-exec runtime failures", () => {
+  it("rejects exec() with an exception of the callback", async () => {
+    const error = new Error("host callback failed");
+
+    await expect(
+      execBreakingWorker(
+        (worker) => void worker.terminate(),
+        vi.fn(() => {
+          throw error;
+        }),
+      ),
+    ).rejects.toBe(error);
+  });
+
   it("reports a worker that exited before completion", async () => {
     const { result, onRuntimeFailure } = await execBreakingWorker((worker) => {
       void worker.terminate();
