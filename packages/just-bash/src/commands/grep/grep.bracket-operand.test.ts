@@ -65,4 +65,15 @@ describe("grep operands with square brackets", () => {
       exitCode: 2,
     });
   });
+
+  it("still searches the other folders when one is missing", async () => {
+    const result = await new Bash({ files }).exec(
+      "grep -r needle '/f [y]' '/f [yz]'",
+    );
+    expect(result).toMatchObject({
+      stdout: "/f [y]/z.md:needle literal\n",
+      stderr: "grep: /f [yz]: No such file or directory\n",
+      exitCode: 2,
+    });
+  });
 });
